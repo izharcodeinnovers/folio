@@ -1,27 +1,250 @@
 <?php
 
+use App\Http\Controllers\AdminGatewayController;
+use App\Http\Controllers\AdminOrderController;
+use App\Http\Controllers\AdminPlanController;
+use App\Http\Controllers\AdminSettingsController;
+use App\Http\Controllers\AdminShipmentController;
+use App\Http\Controllers\AdminStoreController;
+use App\Http\Controllers\AdminThemeController;
+use App\Http\Controllers\ApiTokenController;
+use App\Http\Controllers\BillingController;
+use App\Http\Controllers\CatalogController;
+use App\Http\Controllers\CatalogTransferController;
+use App\Http\Controllers\CustomerAccountController;
+use App\Http\Controllers\CustomerRecoveryController;
+use App\Http\Controllers\DisplayPreferenceController;
+use App\Http\Controllers\InvitationRegistrationController;
+use App\Http\Controllers\LegacyStorefrontRedirectController;
+use App\Http\Controllers\MarketingController;
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\PlatformController;
+use App\Http\Controllers\ProcurementController;
 use App\Http\Controllers\ProfileController;
-use Illuminate\Foundation\Application;
+use App\Http\Controllers\PublicThemeController;
+use App\Http\Controllers\StorefrontController;
+use App\Http\Controllers\StorefrontPageController;
+use App\Http\Controllers\StoreResourceController;
+use App\Http\Controllers\StoreTypeController;
+use App\Http\Controllers\SupportController;
+use App\Http\Controllers\ThemeAssetController;
+use App\Http\Controllers\ThemeEditorController;
+use App\Http\Controllers\ThemePreviewController;
+use App\Http\Controllers\ThemePublicationController;
+use App\Http\Controllers\VendorRegistrationController;
+use App\Http\Controllers\VendorSessionController;
+use App\Http\Controllers\VendorThemeController;
+use App\Http\Controllers\WorkspaceController;
+use App\Models\Store;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
-Route::get('/', function () {
-    return Inertia::render('Welcome', [
-        'canLogin' => Route::has('login'),
-        'canRegister' => Route::has('register'),
-        'laravelVersion' => Application::VERSION,
-        'phpVersion' => PHP_VERSION,
-    ]);
+Route::domain('{store:slug}.'.config('tenancy.central_domain'))->middleware('store.host')->group(function () {
+    Route::patch('/preferences', [DisplayPreferenceController::class, 'update'])->middleware('throttle:30,1')->name('shop.preferences.update');
+    Route::get('/vendor/login', [VendorSessionController::class, 'create'])->name('vendor.login');
+    Route::post('/vendor/login', [VendorSessionController::class, 'store'])->middleware('throttle:5,1')->name('vendor.login.store');
+    Route::get('/vendor/session/{token}', [VendorSessionController::class, 'consume'])->middleware('throttle:10,1')->name('vendor.session');
+    Route::post('/vendor/logout', [VendorSessionController::class, 'destroy'])->middleware('auth:web')->name('vendor.logout');
+    Route::prefix('/vendor')->name('vendor.')->middleware(['auth:web', 'auth.session', 'verified', 'store.owner'])->group(function () {
+        Route::patch('/preferences', [DisplayPreferenceController::class, 'update'])->name('preferences.update');
+        Route::get('/dashboard', [WorkspaceController::class, 'dashboard'])->name('dashboard');
+        Route::get('/settings', [WorkspaceController::class, 'settings'])->name('settings');
+        Route::patch('/settings', [WorkspaceController::class, 'updateSettings'])->name('settings.update');
+        Route::get('/menus/{section}', [ThemeEditorController::class, 'menu'])->whereIn('section', ['header', 'footer'])->name('menus.edit');
+        Route::get('/themes', [VendorThemeController::class, 'index'])->name('themes.index');
+        Route::get('/themes/lookup', [ThemeEditorController::class, 'lookup'])->name('themes.lookup');
+        Route::post('/themes/install', [VendorThemeController::class, 'install'])->name('themes.install');
+        Route::get('/themes/{installation}/edit', [ThemeEditorController::class, 'edit'])->name('themes.edit');
+        Route::put('/themes/{installation}/draft', [ThemeEditorController::class, 'save'])->name('themes.draft.save');
+        Route::post('/themes/{installation}/publish', [ThemePublicationController::class, 'publish'])->name('themes.publish');
+        Route::post('/themes/{installation}/reset', [ThemePublicationController::class, 'reset'])->name('themes.reset');
+        Route::delete('/themes/{installation}', [VendorThemeController::class, 'archive'])->name('themes.archive');
+        Route::post('/themes/rollback/{configuration}', [ThemePublicationController::class, 'rollback'])->name('themes.rollback');
+        Route::post('/themes/{installation}/preview', [ThemePreviewController::class, 'create'])->name('themes.preview.create');
+        Route::get('/themes/preview/{token}', [ThemePreviewController::class, 'show'])->name('themes.preview.show');
+        Route::post('/themes/assets', [ThemeAssetController::class, 'upload'])->name('themes.assets.upload');
+        Route::get('/themes/assets/{asset}', [ThemeAssetController::class, 'privateAsset'])->name('themes.assets.private');
+        Route::patch('/themes/assets/{asset}', [ThemeAssetController::class, 'update'])->name('themes.assets.update');
+        Route::delete('/themes/assets/{asset}', [ThemeAssetController::class, 'destroy'])->name('themes.assets.destroy');
+        Route::post('/domains', [WorkspaceController::class, 'domain'])->name('domains.store');
+        Route::post('/domains/{domain}/verify', [WorkspaceController::class, 'verifyDomain'])->name('domains.verify');
+        Route::get('/products', [CatalogController::class, 'index'])->name('products.index');
+        Route::get('/products/create', [CatalogController::class, 'edit'])->name('products.create');
+        Route::post('/products', [CatalogController::class, 'save'])->name('products.store');
+        Route::get('/products/{product}/edit', [CatalogController::class, 'edit'])->name('products.edit');
+        Route::post('/products/{product}', [CatalogController::class, 'save'])->name('products.update');
+        Route::delete('/products/{product}', [CatalogController::class, 'destroy'])->name('products.destroy');
+        Route::get('/marketing', [MarketingController::class, 'index'])->name('marketing');
+        Route::post('/marketing', [MarketingController::class, 'save'])->name('marketing.store');
+        Route::patch('/marketing/{campaign}', [MarketingController::class, 'save'])->name('marketing.update');
+        Route::post('/marketing/{campaign}/launch', [MarketingController::class, 'launch'])->name('marketing.launch');
+        Route::delete('/marketing/{campaign}', [MarketingController::class, 'destroy'])->name('marketing.destroy');
+        Route::get('/api-tokens', [ApiTokenController::class, 'index'])->name('api-tokens');
+        Route::post('/api-tokens', [ApiTokenController::class, 'store'])->name('api-tokens.store');
+        Route::delete('/api-tokens/{token}', [ApiTokenController::class, 'destroy'])->name('api-tokens.destroy');
+        Route::get('/support', [SupportController::class, 'index'])->name('support');
+        Route::post('/support', [SupportController::class, 'store'])->name('support.store');
+        Route::post('/support/{ticket}', [SupportController::class, 'reply'])->name('support.reply');
+        Route::get('/procurement', [ProcurementController::class, 'index'])->name('procurement');
+        Route::post('/procurement', [ProcurementController::class, 'store'])->name('procurement.store');
+        Route::post('/procurement/{purchaseOrder}/receive', [ProcurementController::class, 'receive'])->name('procurement.receive');
+        Route::get('/catalog/export', [CatalogTransferController::class, 'export'])->name('catalog.export');
+        Route::post('/catalog/import', [CatalogTransferController::class, 'import'])->name('catalog.import');
+        Route::get('/inventory', [WorkspaceController::class, 'inventory'])->name('inventory');
+        Route::post('/inventory/{variant}/adjust', [WorkspaceController::class, 'adjust'])->name('inventory.adjust');
+        Route::get('/customers', [WorkspaceController::class, 'customers'])->name('customers');
+        Route::patch('/customers/{customer}', [WorkspaceController::class, 'customerStatus'])->name('customers.update');
+        Route::get('/team', [WorkspaceController::class, 'team'])->name('team');
+        Route::post('/team', [WorkspaceController::class, 'invite'])->name('team.invite');
+        Route::delete('/team/{member}', [WorkspaceController::class, 'removeMember'])->name('team.destroy');
+        Route::get('/reports', [WorkspaceController::class, 'reports'])->name('reports');
+        Route::get('/reports/export', [WorkspaceController::class, 'export'])->name('reports.export');
+        Route::get('/activity', [WorkspaceController::class, 'activity'])->name('activity');
+        Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
+        Route::get('/orders/{order}', [OrderController::class, 'show'])->name('orders.show');
+        Route::post('/orders/{order}/{action}', [OrderController::class, 'action'])->name('orders.action');
+        Route::patch('/returns/{return}', [OrderController::class, 'returnStatus'])->name('returns.update');
+        Route::patch('/refunds/{refund}', [OrderController::class, 'refundStatus'])->name('refunds.update');
+        Route::get('/billing', [BillingController::class, 'index'])->name('billing');
+        Route::post('/billing', [BillingController::class, 'subscribe'])->name('billing.subscribe');
+        Route::post('/billing/{subscription}/change', [BillingController::class, 'change'])->name('billing.change');
+        Route::post('/billing/invoices/{invoice}/receipt', [BillingController::class, 'receipt'])->name('billing.receipt');
+        Route::post('/billing/{subscription}/cancel', [BillingController::class, 'cancel'])->name('billing.cancel');
+        Route::get('/manage/{resource}', [StoreResourceController::class, 'index'])->name('resources.index');
+        Route::post('/manage/{resource}', [StoreResourceController::class, 'save'])->name('resources.store');
+        Route::patch('/manage/{resource}/{record}', [StoreResourceController::class, 'save'])->name('resources.update');
+        Route::delete('/manage/{resource}/{record}', [StoreResourceController::class, 'destroy'])->name('resources.destroy');
+    });
+    Route::get('/login', [CustomerAccountController::class, 'login'])->name('customer.login');
+    Route::post('/login', [CustomerAccountController::class, 'authenticate'])->middleware('throttle:5,1')->name('customer.login.store');
+    Route::get('/products', [StorefrontController::class, 'shop'])->name('shop.products');
+    Route::name('shop.')->group(function () {
+        Route::get('/', [StorefrontController::class, 'shop'])->name('home');
+        Route::get('/product/{slug}', [StorefrontController::class, 'product'])->name('product');
+        Route::get('/cart', [StorefrontController::class, 'cart'])->name('cart');
+        Route::post('/cart/lines', [StorefrontController::class, 'line'])->name('cart.store');
+        Route::patch('/cart/lines/{line}', [StorefrontController::class, 'line'])->name('cart.update');
+        Route::delete('/cart/lines/{line}', [StorefrontController::class, 'removeLine'])->name('cart.destroy');
+        Route::get('/checkout', [StorefrontController::class, 'checkout'])->name('checkout');
+        Route::post('/checkout/quotes', [StorefrontController::class, 'quote'])->middleware('throttle:30,1')->name('quotes');
+        Route::post('/checkout/orders', [StorefrontController::class, 'place'])->middleware('throttle:10,1')->name('place');
+        Route::get('/order-access/{number}', [StorefrontController::class, 'emailAccess'])->middleware('signed')->name('order.access');
+        Route::get('/orders/{number}', [StorefrontController::class, 'order'])->name('order');
+        Route::post('/orders/{number}/receipt', [StorefrontController::class, 'receipt'])->name('receipt');
+        Route::post('/orders/{number}/returns', [StorefrontController::class, 'returnOrder'])->name('returns');
+        Route::post('/orders/{number}/cancel', [StorefrontController::class, 'cancelOrder'])->name('cancel');
+        Route::get('/orders/{number}/downloads/{line}', [StorefrontController::class, 'download'])->middleware('throttle:20,1')->name('download');
+        Route::match(['get', 'post'], '/unsubscribe/{subscriber}', [MarketingController::class, 'unsubscribe'])->middleware('signed')->name('unsubscribe');
+        Route::get('/journal', [StorefrontController::class, 'content'])->name('content');
+        Route::get('/pages/{slug}', [StorefrontPageController::class, 'show'])->name('page');
+        Route::get('/theme-media/{asset}/{variant?}', [ThemeAssetController::class, 'publicAsset'])->name('theme.asset');
+        Route::post('/contact', [StorefrontController::class, 'contact'])->middleware('throttle:5,1')->name('contact');
+        Route::post('/newsletter', [StorefrontController::class, 'newsletter'])->middleware('throttle:5,1')->name('newsletter');
+    });
+    Route::prefix('/account')->name('customer.')->group(function () {
+        Route::get('/forgot-password', [CustomerRecoveryController::class, 'create'])->name('forgot');
+        Route::post('/forgot-password', [CustomerRecoveryController::class, 'send'])->middleware('throttle:3,1')->name('forgot.store');
+        Route::get('/reset-password/{token}', [CustomerRecoveryController::class, 'create'])->name('reset');
+        Route::post('/reset-password/{token}', [CustomerRecoveryController::class, 'reset'])->middleware('throttle:5,1')->name('reset.store');
+        Route::get('/verify/{customer}/{hash}', [CustomerRecoveryController::class, 'verify'])->middleware('signed')->name('verify');
+        Route::middleware(['auth:customer', 'auth.session'])->group(function () {
+            Route::post('/verification', [CustomerRecoveryController::class, 'sendVerification'])->middleware('throttle:3,1')->name('verification');
+            Route::get('/', [CustomerAccountController::class, 'account'])->name('account');
+            Route::get('/wishlist', [CustomerAccountController::class, 'wishlistIndex'])->name('wishlist.index');
+            Route::patch('/profile', [CustomerAccountController::class, 'profile'])->name('profile');
+            Route::post('/addresses', [CustomerAccountController::class, 'address'])->name('addresses.store');
+            Route::patch('/addresses/{address}', [CustomerAccountController::class, 'address'])->name('addresses.update');
+            Route::delete('/addresses/{address}', [CustomerAccountController::class, 'removeAddress'])->name('addresses.destroy');
+            Route::post('/wishlist/{product}', [CustomerAccountController::class, 'wishlist'])->name('wishlist');
+            Route::post('/reviews/{product}', [CustomerAccountController::class, 'review'])->name('reviews');
+            Route::post('/support', [CustomerAccountController::class, 'ticket'])->name('support');
+            Route::post('/logout', [CustomerAccountController::class, 'logout'])->name('logout');
+        });
+    });
+
 });
 
-Route::get('/dashboard', function () {
-    return Inertia::render('Dashboard');
-})->middleware(['auth', 'verified'])->name('dashboard');
+Route::domain(config('tenancy.central_domain'))->middleware('central')->group(function () {
+    Route::patch('/preferences', [DisplayPreferenceController::class, 'update'])->middleware('throttle:30,1')->name('preferences.update');
+    Route::get('/', [StorefrontController::class, 'landing'])->name('home');
+    Route::get('/themes', [PublicThemeController::class, 'index'])->name('themes');
+    Route::get('/themes/{slug}', [PublicThemeController::class, 'show'])->name('themes.show');
+    Route::get('/themes/{slug}/preview', [PublicThemeController::class, 'preview'])->name('themes.preview');
+    Route::get('/themes/{slug}/frame', [PublicThemeController::class, 'frame'])->name('themes.frame');
+    Route::get('/themes/{slug}/media/{filename}', [PublicThemeController::class, 'media'])->name('themes.media');
+    Route::get('/plans', [StorefrontController::class, 'pricing'])->name('plans');
+    Route::get('/pricing', [StorefrontController::class, 'pricing'])->name('pricing');
+    Route::get('/shops', [StorefrontController::class, 'landing'])->name('shops');
+    Route::get('/admin/login', [PlatformController::class, 'login'])->name('admin.login');
+    Route::post('/admin/login', [PlatformController::class, 'authenticate'])->middleware('throttle:5,1')->name('admin.login.store');
+    Route::prefix('admin')->name('admin.')->middleware(['auth:platform', 'auth.session'])->group(function () {
+        Route::patch('/preferences', [DisplayPreferenceController::class, 'update'])->name('preferences.update');
+        Route::get('/settings', [AdminSettingsController::class, 'edit'])->name('settings');
+        Route::patch('/settings', [AdminSettingsController::class, 'update'])->name('settings.update');
+        Route::get('/themes', [AdminThemeController::class, 'index'])->name('themes.index');
+        Route::post('/themes/families', [AdminThemeController::class, 'family'])->name('themes.families.store');
+        Route::patch('/themes/families/{family}', [AdminThemeController::class, 'family'])->name('themes.families.update');
+        Route::post('/themes/releases', [AdminThemeController::class, 'release'])->name('themes.releases.store');
+        Route::patch('/themes/releases/{theme}', [AdminThemeController::class, 'release'])->name('themes.releases.update');
+        Route::post('/themes/templates', [AdminThemeController::class, 'template'])->name('themes.templates.store');
+        Route::patch('/themes/templates/{template}', [AdminThemeController::class, 'template'])->name('themes.templates.update');
+        Route::post('/themes/defaults', [AdminThemeController::class, 'defaultTheme'])->name('themes.defaults');
+        Route::resource('gateways', AdminGatewayController::class)->only(['index', 'store', 'update', 'destroy']);
+        Route::resource('store-types', StoreTypeController::class)->except(['create', 'edit']);
+        Route::get('/stores', [AdminStoreController::class, 'index'])->name('stores.index');
+        Route::get('/stores/{store:id}', [AdminStoreController::class, 'show'])->name('stores.show');
+        Route::patch('/stores/{store:id}', [AdminStoreController::class, 'update'])->name('stores.update');
+        Route::get('/vendors', [AdminStoreController::class, 'vendors'])->name('vendors.index');
+        Route::get('/vendors/{vendor}', [AdminStoreController::class, 'vendor'])->name('vendors.show');
+        Route::post('/vendors/{vendor}/recovery', [AdminStoreController::class, 'recovery'])->name('vendors.recovery');
+        Route::get('/reports', [AdminStoreController::class, 'reports'])->name('reports');
+        Route::get('/orders', [AdminOrderController::class, 'index'])->name('orders.index');
+        Route::get('/orders/{order}', [AdminOrderController::class, 'show'])->name('orders.show');
+        Route::post('/orders/{order}/{action}', [AdminOrderController::class, 'action'])->name('orders.action');
+        Route::patch('/returns/{return}', [AdminOrderController::class, 'returnStatus'])->name('returns.update');
+        Route::patch('/refunds/{refund}', [AdminOrderController::class, 'refundStatus'])->name('refunds.update');
+        Route::get('/shipments', [AdminShipmentController::class, 'index'])->name('shipments.index');
+        Route::get('/shipments/{shipment}', [AdminShipmentController::class, 'show'])->name('shipments.show');
+        Route::patch('/shipments/{shipment}', [AdminShipmentController::class, 'update'])->name('shipments.update');
+        Route::post('/shipments/{shipment}/deliver', [AdminShipmentController::class, 'deliver'])->name('shipments.deliver');
+        Route::get('/dashboard', [PlatformController::class, 'dashboard'])->name('dashboard');
+        Route::post('/logout', [PlatformController::class, 'logout'])->name('logout');
+        Route::get('/billing', [PlatformController::class, 'billing'])->name('billing');
+        Route::post('/billing/{invoice}/reject', [PlatformController::class, 'rejectInvoice'])->name('billing.reject');
+        Route::post('/billing/{invoice}/approve', [PlatformController::class, 'approveInvoice'])->name('billing.approve');
+        Route::get('/billing/{invoice}/receipt', [PlatformController::class, 'receipt'])->name('billing.receipt');
+        Route::get('/support', [SupportController::class, 'index'])->name('support');
+        Route::post('/support/{ticket}', [SupportController::class, 'platformReply'])->name('support.reply');
+        Route::get('/operations', [PlatformController::class, 'operations'])->name('operations');
+        Route::get('/manage/plans', [AdminPlanController::class, 'index'])->name('plans.index');
+        Route::patch('/plans/{tier}', [AdminPlanController::class, 'update'])->name('plans.update');
+        Route::get('/manage/{resource}', [PlatformController::class, 'index'])->name('resources.index');
+        Route::post('/manage/{resource}', [PlatformController::class, 'save'])->name('resources.store');
+        Route::patch('/manage/{resource}/{record}', [PlatformController::class, 'save'])->name('resources.update');
+        Route::delete('/manage/{resource}/{record}', [PlatformController::class, 'destroy'])->name('resources.destroy');
+    });
 
-Route::middleware('auth')->group(function () {
-    Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
-    Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
-    Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    Route::middleware(['auth:web', 'auth.session'])->group(function () {
+        Route::get('/app/stores', [WorkspaceController::class, 'stores'])->middleware('verified')->name('vendor.stores');
+        Route::post('/app/stores', [WorkspaceController::class, 'createStore'])->middleware('verified')->name('vendor.stores.store');
+        Route::get('/dashboard', [WorkspaceController::class, 'home'])->name('dashboard');
+        Route::get('/invitations/{token}', fn (string $token) => Inertia::render('Auth/Invitation', ['token' => $token]))->name('invitations.accept');
+        Route::post('/invitations/{token}', [WorkspaceController::class, 'accept'])->name('invitations.store');
+        Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+        Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+        Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+    });
+    Route::get('/invitations/{token}/join', [InvitationRegistrationController::class, 'create'])->name('invitations.join');
+    Route::post('/invitations/{token}/join', [InvitationRegistrationController::class, 'store'])->middleware(['guest:web', 'throttle:5,1'])->name('invitations.join.store');
+    Route::get('/vendor/logout/complete/{token}', [VendorSessionController::class, 'completeLogout'])->middleware(['signed', 'throttle:10,1'])->name('vendor.logout.complete');
+    Route::get('/vendor/register', [VendorRegistrationController::class, 'create'])->name('vendor.register');
+    Route::post('/vendor/register', [VendorRegistrationController::class, 'store'])->middleware('throttle:5,1')->name('vendor.register.store');
+    Route::get('/platform/{path?}', fn () => abort(404))->where('path', '.*');
+    Route::get('/s/{store:slug}/{path?}', LegacyStorefrontRedirectController::class)->where('path', '.*')->name('legacy.shop');
+    Route::get('/app/stores/{store:id}/{path?}', function (Request $request, Store $store) {
+        return app(VendorSessionController::class)->handoff($request, $store);
+    })->where('path', '.*')->middleware(['auth:web', 'auth.session', 'verified']);
+    require __DIR__.'/auth.php';
+
 });
-
-require __DIR__.'/auth.php';

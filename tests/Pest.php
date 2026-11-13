@@ -1,5 +1,14 @@
 <?php
 
+use App\Models\Cart;
+use App\Models\Plan;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\ShippingMethod;
+use App\Models\Subscription;
+use App\Models\User;
+use App\Services\CommerceService;
+use App\Services\ProvisionTenant;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -47,4 +56,28 @@ expect()->extend('toBeOne', function () {
 function something()
 {
     // ..
+}
+
+function commerceFixture(int $stock = 5): array
+{
+    $user = User::factory()->create();
+    $store = app(ProvisionTenant::class)->handle($user, 'Independent Store');
+    $store->update(['status' => 'published']);
+    $plan = Plan::factory()->create();
+    Subscription::create(['tenant_id' => $store->tenant_id, 'plan_id' => $plan->id, 'terms' => $plan->toArray(), 'status' => 'active', 'period_start' => now(), 'period_end' => now()->addMonth()]);
+    $product = Product::factory()->create(['store_id' => $store->id]);
+    $variant = ProductVariant::create(['store_id' => $store->id, 'product_id' => $product->id, 'name' => 'Default', 'sku' => 'TEST-SKU', 'price_minor' => 1000, 'weight_grams' => 500, 'on_hand' => $stock]);
+    $shipping = ShippingMethod::create(['store_id' => $store->id, 'name' => 'Tracked', 'charge_type' => 'per_kg', 'rate_minor' => 400, 'active' => true]);
+
+    return compact('user', 'store', 'plan', 'product', 'variant', 'shipping');
+}
+
+function commerceQuote(array $fixture, int $quantity = 1): array
+{
+    $cart = Cart::create(['store_id' => $fixture['store']->id, 'token_hash' => hash('sha256', fake()->uuid()), 'expires_at' => now()->addDay()]);
+    $cart->lines()->create(['product_variant_id' => $fixture['variant']->id, 'quantity' => $quantity]);
+    $quote = app(CommerceService::class)->quote($fixture['store'], $cart, ['country' => 'US', 'shipping_method_id' => $fixture['shipping']->id]);
+    $data = ['quote_token' => $quote->token, 'idempotency_key' => fake()->uuid(), 'name' => 'A Customer', 'email' => 'buyer@example.test', 'payment_method' => 'offline', 'address' => ['line1' => '1 Example Road', 'city' => 'City', 'postal_code' => '10000', 'country' => 'US']];
+
+    return [$cart, $quote, $data];
 }

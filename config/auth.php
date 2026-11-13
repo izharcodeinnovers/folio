@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\Customer;
+use App\Models\PlatformAdmin;
 use App\Models\User;
 
 return [
@@ -38,6 +40,8 @@ return [
     */
 
     'guards' => [
+        'platform' => ['driver' => 'session', 'provider' => 'platform_admins'],
+        'customer' => ['driver' => 'session', 'provider' => 'customers'],
         'web' => [
             'driver' => 'session',
             'provider' => 'users',
@@ -62,6 +66,8 @@ return [
     */
 
     'providers' => [
+        'platform_admins' => ['driver' => 'eloquent', 'model' => PlatformAdmin::class],
+        'customers' => ['driver' => 'eloquent', 'model' => Customer::class],
         'users' => [
             'driver' => 'eloquent',
             'model' => env('AUTH_MODEL', User::class),

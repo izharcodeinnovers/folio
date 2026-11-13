@@ -1,18 +1,17 @@
 <script setup>
+import { t } from "@/Composables/useDisplayPreferences";
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { Head } from '@inertiajs/vue3';
 </script>
 
 <template>
-    <Head title="Dashboard" />
+    <Head :title="t(&quot;Dashboard&quot;)" />
 
     <AuthenticatedLayout>
         <template #header>
             <h2
                 class="text-xl font-semibold leading-tight text-gray-800"
-            >
-                Dashboard
-            </h2>
+            >{{ t('Dashboard') }}</h2>
         </template>
 
         <div class="py-12">
@@ -20,9 +19,7 @@ import { Head } from '@inertiajs/vue3';
                 <div
                     class="overflow-hidden bg-white shadow-sm sm:rounded-lg"
                 >
-                    <div class="p-6 text-gray-900">
-                        You're logged in!
-                    </div>
+                    <div class="p-6 text-gray-900">{{ t('You\'re logged in!') }}</div>
                 </div>
             </div>
         </div>

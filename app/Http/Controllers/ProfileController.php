@@ -3,11 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ProfileUpdateRequest;
+use App\Models\PlatformSetting;
+use App\Models\Tenant;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Redirect;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -19,7 +22,7 @@ class ProfileController extends Controller
     public function edit(Request $request): Response
     {
         return Inertia::render('Profile/Edit', [
-            'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
+            'mustVerifyEmail' => PlatformSetting::current()->email_verification_enabled && $request->user() instanceof MustVerifyEmail,
             'status' => session('status'),
         ]);
     }
@@ -50,6 +53,10 @@ class ProfileController extends Controller
         ]);
 
         $user = $request->user();
+
+        if (Tenant::where('owner_user_id', $user->id)->exists()) {
+            throw ValidationException::withMessages(['account' => 'Close or transfer your organization before requesting account deletion. Financial records must be retained.']);
+        }
 
         Auth::logout();
 
