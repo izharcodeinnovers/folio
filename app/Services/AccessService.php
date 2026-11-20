@@ -44,7 +44,10 @@ class AccessService
     {
         $member = $this->membership($user, $store);
         abort_unless($member, 404);
-        abort_unless(app(StoreFeatures::class)->enabled($store, $permission), 403, 'This module is unavailable for your subscription or store type.');
+        $featureAllowed = $permission === 'theme'
+            ? app(StoreFeatures::class)->themeCustomizationEnabled($store)
+            : app(StoreFeatures::class)->enabled($store, $permission);
+        abort_unless($featureAllowed, 403, 'This module is unavailable for your subscription or store type.');
         if ($write && ! in_array($permission, ['read', 'billing', 'support', 'reports'], true)) {
             abort_if(in_array($store->status, ['suspended', 'archived'], true), 403, 'This store is suspended or archived.');
         }
@@ -52,7 +55,8 @@ class AccessService
             if ($write && ! in_array($permission, ['billing', 'support', 'reports'], true)) {
                 abort_unless($store->tenant->status === 'active', 403, 'This organization is suspended.');
             }
-            abort_unless($member->role === 'owner' || (! $write && $member->role === 'readonly') || in_array($permission, $member->permissions ?? self::ROLES[$member->role] ?? [], true), 403);
+            $rolePermission = $permission === 'theme' ? 'content' : $permission;
+            abort_unless($member->role === 'owner' || (! $write && $member->role === 'readonly') || in_array($rolePermission, $member->permissions ?? self::ROLES[$member->role] ?? [], true), 403);
         }
     }
 

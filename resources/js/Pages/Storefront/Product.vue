@@ -1,4 +1,5 @@
 <script setup>
+import { requiresVariant, availableQuantity, priceFor } from "@/Composables/useProductPurchase";
 import { t } from "@/Composables/useDisplayPreferences";
 import { computed } from "vue";
 import { Head, Link, useForm, router } from "@inertiajs/vue3";
@@ -8,7 +9,8 @@ import { useStorePresentation } from "@/Composables/useStorePresentation";
 import { money } from "@/Composables/useMoney";
 const props = defineProps({ store: Object, product: Object });
 const form = useForm({
-    product_variant_id: props.product.variants[0]?.id,
+    product_variant_id: null,
+    product_id: props.product.id,
     quantity: 1,
 });
 const variant = computed(() =>
@@ -16,6 +18,7 @@ const variant = computed(() =>
         (v) => v.id === Number(form.product_variant_id),
     ),
 );
+const stock = computed(() => availableQuantity(props.product, variant.value));
 const { presentation } = useStorePresentation(() => props.store);
 const review = useForm({ rating: 5, body: "" });
 </script>
@@ -74,7 +77,7 @@ const review = useForm({ rating: 5, body: "" });
                             {{ product.name }}
                         </h1>
                         <p class="mt-6 text-xl">
-                            {{ money(variant?.price_minor, store.currency) }}
+                            {{ money(variant?.price_minor ?? priceFor(product), store.currency) }}
                         </p>
                         <p
                             class="mt-8 whitespace-pre-line text-sm leading-8 text-slate-500"
@@ -93,18 +96,19 @@ const review = useForm({ rating: 5, body: "" });
                             "
                         >
                             <div
-                                v-if="product.variants.length > 1"
+                                v-if="requiresVariant(product)"
                                 class="field"
                             >
                                 <label for="variant">{{ t('Choose your variant') }}</label
                                 ><select
                                     id="variant"
-                                    v-model="form.product_variant_id"
+                                    v-model="form.product_variant_id" required
                                 >
+                                    <option :value="null" disabled>{{ t('Choose your variant') }}</option>
                                     <option
                                         v-for="v in product.variants"
                                         :key="v.id"
-                                        :value="v.id"
+                                        :value="v.id" :disabled="availableQuantity(product, v) === 0"
                                     >
                                         {{ v.name }} ·
                                         {{
@@ -121,13 +125,7 @@ const review = useForm({ rating: 5, body: "" });
                                     v-model="form.quantity"
                                     type="number"
                                     min="1"
-                                    :max="
-                                        Math.min(
-                                            variant?.on_hand -
-                                                variant?.reserved || 0,
-                                            999,
-                                        )
-                                    "
+                                    :max="Math.min(stock, 999)" required
                                     class="w-20"
                                 /><button
                                     class="btn-primary min-w-0 flex-1 !border-[var(--brand)] !bg-[var(--brand)] !py-3.5"
@@ -135,14 +133,13 @@ const review = useForm({ rating: 5, body: "" });
                                         $page.props.storeFeatures?.orders ===
                                             false ||
                                         form.processing ||
-                                        !variant ||
-                                        variant.on_hand - variant.reserved <= 0
+                                        stock === 0
                                     "
                                 >
                                     <Icon name="bag" :size="17" />{{
                                         $page.props.storeFeatures?.orders !==
                                             false &&
-                                        variant?.on_hand - variant?.reserved > 0
+                                            (stock > 0 || (requiresVariant(product) && !variant))
                                             ? form.processing
                                                 ? t('Adding…')
                                                 : presentation.restaurant
@@ -166,21 +163,16 @@ const review = useForm({ rating: 5, body: "" });
                                     <Icon name="heart" :size="18" />
                                 </button>
                             </div>
-                            <p class="text-xs text-slate-500">
-                                {{
-                                    Math.max(
-                                        0,
-                                        (variant?.on_hand || 0) -
-                                            (variant?.reserved || 0),
-                                    )
-                                }}{{ t('available · SKU') }}{{ variant?.sku }}
+                            <p v-if="variant || product.type === 'simple'" class="text-xs text-slate-500">
+                                {{ stock }} {{ t('available · SKU') }} {{ variant?.sku ?? product.sku }}
                             </p>
+                            <p v-for="message in form.errors" :key="message" role="alert" class="text-sm text-rose-700">{{ t(message) }}</p>
                         </form>
                         <div
                             class="mt-10 space-y-4 border-t border-slate-200 pt-6 text-xs leading-6 text-slate-500"
                         >
-                            <p v-if="product.type === 'digital'">{{ t('Private digital delivery after payment confirmation.') }}</p>
-                            <p v-else>{{ t('Delivery options and final shipping costs are calculated at checkout.') }}</p>
+                            <p v-if="['digital', 'downloadable'].includes(product.type)">{{ t('Private digital delivery after payment confirmation.') }}</p>
+                            <p v-else-if="product.type !== 'virtual'">{{ t('Delivery options and final shipping costs are calculated at checkout.') }}</p>
                             <p>{{ t('Returns accepted under the store policy within') }}{{ store.settings?.return_days ?? 30 }}{{ t('days of payment.') }}</p>
                             <Link
                                 v-if="

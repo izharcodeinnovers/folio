@@ -84,7 +84,12 @@ class HandleInertiaRequests extends Middleware
             'publishedTheme' => fn () => $request->route('store') instanceof Store && ($request->routeIs('shop.*') || $request->routeIs('customer.*')) ? app(PublishedThemeResolver::class)->presentation($request->route('store')) : null,
             'platformSettings' => fn () => ! $request->attributes->get('store_subdomain') ? PlatformSetting::current()->only(['brand_name', 'support_email']) : null,
             'centralUrl' => app(StoreUrl::class)->central(),
-            'flash' => ['success' => fn () => $request->session()->get('success'), 'invitationUrl' => fn () => $request->session()->get('invitationUrl'), 'previewUrl' => fn () => $request->session()->get('previewUrl')],
+            'flash' => [
+                'success' => fn () => $request->session()->get('success'),
+                'invitationUrl' => fn () => $request->session()->get('invitationUrl'),
+                'previewUrl' => fn () => $request->session()->get('previewUrl'),
+                'uploadedThemeAssetId' => fn () => $request->session()->get('uploadedThemeAssetId'),
+            ],
             'workspaceStores' => fn () => (! $request->attributes->get('store_subdomain') || $request->routeIs('vendor.*')) && Auth::guard('web')->user() ? Store::whereIn('tenant_id', TenantMembership::where('user_id', Auth::guard('web')->user()->id)->where('status', 'active')->select('tenant_id'))->get()->filter(fn ($store) => app(AccessService::class)->membership(Auth::guard('web')->user(), $store))->values()->map(fn ($store) => $store->only('id', 'name', 'slug', 'vendor_url')) : [],
             'storeAccess' => function () use ($request) {
                 $store = $request->route('store');
@@ -93,7 +98,7 @@ class HandleInertiaRequests extends Middleware
                 }
                 $member = app(AccessService::class)->membership(Auth::guard('web')->user(), $store);
 
-                return $member ? ['features' => app(StoreFeatures::class)->all($store), 'role' => $member->role, 'permissions' => $member->permissions ?? AccessService::ROLES[$member->role] ?? []] : null;
+                return $member ? ['features' => app(StoreFeatures::class)->all($store), 'themeCustomization' => app(StoreFeatures::class)->themeCustomizationEnabled($store), 'role' => $member->role, 'permissions' => $member->permissions ?? AccessService::ROLES[$member->role] ?? []] : null;
             },
             'auth' => [
                 'user' => ($request->routeIs('vendor.*') || ! $request->attributes->get('store_subdomain')) ? Auth::guard('web')->user() : null,

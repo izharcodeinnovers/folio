@@ -132,7 +132,7 @@ class CustomerAccountController extends Controller
     {
         $customer = $this->customer($store);
         abort_unless($product->store_id === $store->id, 404);
-        $purchased = $store->orders()->where('customer_id', $customer->id)->where('payment_status', 'paid')->whereHas('lines', fn ($q) => $q->whereIn('product_variant_id', $product->variants()->select('id')))->exists();
+        $purchased = $store->orders()->where('customer_id', $customer->id)->where('payment_status', 'paid')->whereHas('lines', fn ($q) => $q->where('product_id', $product->id)->orWhereIn('product_variant_id', $product->variants()->select('id')))->exists();
         abort_unless($purchased, 403, 'Reviews require a verified purchase.');
         $data = $request->validate(['rating' => 'required|integer|min:1|max:5', 'body' => 'required|string|min:5|max:3000']);
         ProductReview::updateOrCreate(['store_id' => $store->id, 'customer_id' => $customer->id, 'product_id' => $product->id], $data + ['status' => 'pending']);

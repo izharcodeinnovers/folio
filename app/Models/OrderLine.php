@@ -12,7 +12,7 @@ class OrderLine extends Model
 
     protected $table = 'order_lines';
 
-    protected $fillable = ['order_id', 'product_variant_id', 'name', 'sku', 'type', 'digital_path', 'quantity', 'fulfilled_quantity', 'returned_quantity', 'price_minor', 'options', 'download_limit', 'download_expires_at'];
+    protected $fillable = ['order_id', 'product_variant_id', 'product_id', 'name', 'sku', 'type', 'digital_path', 'quantity', 'fulfilled_quantity', 'returned_quantity', 'price_minor', 'options', 'download_limit', 'download_expires_at'];
 
     protected $hidden = ['digital_path'];
 
@@ -29,5 +29,10 @@ class OrderLine extends Model
     public function variant(): BelongsTo
     {
         return $this->belongsTo(ProductVariant::class, 'product_variant_id');
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
     }
 }

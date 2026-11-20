@@ -18,6 +18,14 @@ class StoreFeatures
         return $this->allows($store, $module, $store->tenant->subscriptions()->effective()->latest('id')->first());
     }
 
+    public function themeCustomizationEnabled(Store $store): bool
+    {
+        $subscription = $store->tenant->subscriptions()->effective()->latest('id')->first();
+
+        return $this->allows($store, 'content', $subscription)
+            || ($subscription?->status === 'trialing' && ($store->storeType?->features['content'] ?? false));
+    }
+
     private function allows(Store $store, string $module, ?Subscription $subscription): bool
     {
         if (! in_array($module, self::MODULES, true)) {

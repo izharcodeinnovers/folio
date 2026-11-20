@@ -17,11 +17,23 @@ const upload = useForm({ file: null, dry_run: true });
 const search = ref(props.filters.search || "");
 const status = ref(props.filters.status || "");
 const selected = ref(null);
+const deleting = ref(false);
 function filter() {
     router.get(
         route("vendor.products.index", props.store.slug),
         { search: search.value, status: status.value },
         { preserveState: true, replace: true },
+    );
+}
+function deleteProduct() {
+    if (!selected.value || deleting.value) return;
+    deleting.value = true;
+    router.delete(
+        route("vendor.products.destroy", [props.store.slug, selected.value.id]),
+        {
+            onSuccess: () => (selected.value = null),
+            onFinish: () => (deleting.value = false),
+        },
     );
 }
 </script>
@@ -56,9 +68,8 @@ function filter() {
                         @change="filter"
                     >
                         <option value="">{{ t('All statuses') }}</option>
-                        <option>{{ t('published') }}</option>
-                        <option>{{ t('draft') }}</option>
-                        <option>{{ t('archived') }}</option></select
+                        <option value="published">{{ t('Active') }}</option>
+                        <option value="draft">{{ t('Inactive') }}</option></select
                     ><button class="btn-secondary">{{ t('Search') }}</button>
                 </form>
                 <div v-if="products.data.length" class="overflow-x-auto">
@@ -67,7 +78,7 @@ function filter() {
                             <tr>
                                 <th>{{ t('Product') }}</th>
                                 <th>{{ t('Status') }}</th>
-                                <th>{{ t('Category') }}</th>
+                                <th>{{ t('Categories') }}</th>
                                 <th>{{ t('Price') }}</th>
                                 <th>{{ t('Stock') }}</th>
                                 <th></th>
@@ -103,34 +114,35 @@ function filter() {
                                             ><span
                                                 class="mt-1 block text-xs text-slate-500"
                                                 >{{ product.type }} ·
-                                                {{ product.variants.length }}{{ t('variant(s)') }}</span
+                                                <template v-if="product.variants.length">{{ product.variants.length }}{{ t('variant(s)') }}</template><template v-else>{{ t('No variants') }}</template></span
                                             ></span
                                         ></Link
                                     >
                                 </td>
-                                <td><StatusBadge :value="product.status" /></td>
+                                <td><StatusBadge :value="product.status === 'published' ? 'active' : 'inactive'" :label="product.status === 'published' ? t('Active') : t('Inactive')" /></td>
                                 <td>
                                     {{
-                                        product.category?.name ||
-                                        t('Uncategorized')
+                                        product.categories?.length
+                                            ? product.categories.map((category) => category.name).join(', ')
+                                            : t('Uncategorized')
                                     }}
                                 </td>
                                 <td>
                                     {{
                                         money(
-                                            product.variants[0]?.price_minor,
+                                            product.variants[0]?.price_minor ?? product.price_minor,
                                             store.currency,
                                         )
                                     }}
                                 </td>
                                 <td>
                                     {{
-                                        product.variants.reduce(
+                                        ['downloadable', 'virtual'].includes(product.type) ? t('Unlimited') : product.variants.length ? product.variants.reduce(
                                             (total, v) =>
                                                 total + v.on_hand - v.reserved,
                                             0,
-                                        )
-                                    }}{{ t('available') }}</td>
+                                        ) : product.on_hand - product.reserved
+                                    }}{{ ['downloadable', 'virtual'].includes(product.type) ? '' : t('available') }}</td>
                                 <td class="whitespace-nowrap">
                                     <Link
                                         :href="
@@ -143,8 +155,8 @@ function filter() {
                                         >{{ t('Edit') }}</Link
                                     ><button
                                         @click="selected = product"
-                                        class="text-slate-500 hover:text-red-600"
-                                    >{{ t('Archive') }}</button>
+                                        class="text-red-700 hover:text-red-800"
+                                    >{{ t('Delete') }}</button>
                                 </td>
                             </tr>
                         </tbody>
@@ -198,18 +210,11 @@ function filter() {
                 </form></Modal
             ><ConfirmDialog
                 :show="!!selected"
-                :title="t(&quot;Archive this product?&quot;)"
-                message="It will be removed from your storefront. Historical orders stay available."
+                :title="t(&quot;Delete this product?&quot;)"
+                :message="t(&quot;This product will be removed from your storefront. Existing orders will remain available.&quot;)"
+                :busy="deleting"
                 @close="selected = null"
-                @confirm="
-                    router.delete(
-                        route('vendor.products.destroy', [
-                            store.slug,
-                            selected.id,
-                        ]),
-                        { onSuccess: () => (selected = null) },
-                    )
-                "
+                @confirm="deleteProduct"
         /></WorkspaceLayout>
     </div>
 </template>

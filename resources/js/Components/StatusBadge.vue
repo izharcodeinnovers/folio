@@ -1,6 +1,6 @@
 <script setup>
 import { t } from "@/Composables/useDisplayPreferences";
-defineProps({ value: [String, Boolean] });
+defineProps({ value: [String, Boolean], label: String });
 </script>
 <template>
     <span
@@ -36,6 +36,6 @@ defineProps({ value: [String, Boolean] });
             ].includes(String(value)),
         }"
         ><span class="h-1.5 w-1.5 rounded-full bg-current"></span
-        >{{ t(String(value ?? "").replaceAll("_", " ")) }}</span
+        >{{ label ?? t(String(value ?? "").replaceAll("_", " ")) }}</span
     >
 </template>

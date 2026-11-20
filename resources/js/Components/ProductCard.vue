@@ -1,4 +1,5 @@
 <script setup>
+import { requiresVariant, isAvailable, priceFor } from "@/Composables/useProductPurchase";
 import { t } from "@/Composables/useDisplayPreferences";
 import { Link, router, useForm, usePage } from "@inertiajs/vue3";
 import Icon from "./Icon.vue";
@@ -13,7 +14,7 @@ const props = defineProps({
 });
 const page = usePage();
 const preview = computed(() => props.preview || page.props.preview);
-const cartForm = useForm({ product_variant_id: null, quantity: 1 });
+const cartForm = useForm({ product_id: null, quantity: 1 });
 const wishlistOverride = ref(null);
 const wishlistProcessing = ref(false);
 const ratio = computed(
@@ -23,26 +24,8 @@ const ratio = computed(
             : page?.props?.publishedTheme
         )?.tokens?.product_ratio || "portrait",
 );
-const price = computed(() =>
-    props.product.variants?.length
-        ? Math.min(
-              ...props.product.variants.map((variant) =>
-                  Number(variant.price_minor),
-              ),
-          )
-        : null,
-);
-const available = computed(() =>
-    props.product.variants?.some(
-        (variant) => Number(variant.on_hand) - Number(variant.reserved) > 0,
-    ),
-);
-const addableVariant = computed(() =>
-    props.product.variants?.find(
-        (variant) =>
-            Number(variant.on_hand) - Number(variant.reserved) > 0,
-    ),
-);
+const price = computed(() => priceFor(props.product));
+const available = computed(() => isAvailable(props.product));
 const wishlisted = computed(
     () =>
         wishlistOverride.value ??
@@ -52,11 +35,15 @@ const wishlisted = computed(
 );
 
 function addToCart() {
-    if (!addableVariant.value || cartForm.processing || preview.value) {
+    if (!available.value || cartForm.processing || preview.value) {
         return;
     }
 
-    cartForm.product_variant_id = addableVariant.value.id;
+    if (requiresVariant(props.product)) {
+        router.visit(route("shop.product", [props.store.slug, props.product.slug]));
+        return;
+    }
+    cartForm.product_id = props.product.id;
     cartForm.quantity = 1;
     cartForm.post(route("shop.cart.store", props.store.slug), {
         preserveScroll: true,
@@ -181,11 +168,10 @@ function toggleWishlist() {
                     type="button"
                     class="btn-primary flex-1 !min-h-10 !rounded-xl !px-2.5 !py-2 !text-xs !shadow-sm !border-[var(--brand)] !bg-[var(--brand)] !text-[var(--brand-ink)] hover:!opacity-90 disabled:cursor-not-allowed disabled:!opacity-50 sm:!px-3 sm:!text-sm"
                     :disabled="!available || cartForm.processing || preview"
-                    :aria-label="available ? `Add ${product.name} to cart` : `${product.name} is unavailable`"
                     @click="addToCart"
                 >
                     <Icon name="bag" :size="16" />
-                    <span>{{ cartForm.processing ? t('Adding…') : t('Add to cart') }}</span>
+                    <span>{{ cartForm.processing ? t('Adding…') : requiresVariant(product) ? t('Choose options') : t('Add to cart') }}</span>
                 </button>
                 <button
                     v-if="page.props.storeFeatures?.catalog !== false"
@@ -201,8 +187,8 @@ function toggleWishlist() {
                     <Icon name="heart" :size="17" :class="wishlisted ? 'fill-current' : ''" />
                 </button>
             </div>
-            <p v-if="cartForm.errors.quantity" class="mt-2 text-xs text-rose-700" role="alert">
-                {{ cartForm.errors.quantity }}
+            <p v-if="(cartForm.errors.quantity || cartForm.errors.product_id)" class="mt-2 text-xs text-rose-700" role="alert">
+                {{ (cartForm.errors.quantity || cartForm.errors.product_id) }}
             </p>
         </div>
     </article>

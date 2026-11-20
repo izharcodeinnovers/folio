@@ -1,7 +1,9 @@
 <?php
 
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Models\NavigationMenuItem;
 use App\Models\Page;
+use App\Models\Plan;
 use App\Models\PlatformAdmin;
 use App\Models\SectionTemplate;
 use App\Models\Store;
@@ -11,6 +13,8 @@ use App\Models\ThemeFamily;
 use App\Models\User;
 use App\Services\ProvisionTenant;
 use App\Services\PublishedThemeResolver;
+use App\Services\StoreFeatures;
+use Database\Seeders\SubscriptionPlanSeeder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -25,6 +29,67 @@ function themePayload($store): array
         'pages' => $draft->pages->map(fn ($page) => ['page_id' => $page->storefront_page_id, 'title' => $page->title, 'slug' => $page->slug, 'visibility' => $page->visibility, 'sections' => $page->sections->map(fn ($section) => ['template_id' => $section->section_template_id, 'stable_key' => $section->stable_key, 'enabled' => $section->enabled, 'settings' => $section->settings, 'source' => $section->source, 'responsive' => $section->responsive])->all()])->all(),
         'menus' => $draft->menus->map(fn ($menu) => ['key' => $menu->key, 'name' => $menu->name, 'items' => []])->all()];
 }
+
+function basicThemeFixture(): array
+{
+    $fixture = commerceFixture();
+    (new SubscriptionPlanSeeder)->run();
+    $plan = Plan::where('tier', 'basic')->where('interval', 'month')->firstOrFail();
+    $subscription = $fixture['store']->tenant->subscriptions()->firstOrFail();
+    $subscription->update(['plan_id' => $plan->id, 'terms' => $plan->toArray(), 'status' => 'trialing']);
+
+    return [...$fixture, 'subscription' => $subscription];
+}
+
+it('lets an active Basic trial customize and publish a theme without unlocking other content', function () {
+    $fixture = basicThemeFixture();
+    $store = $fixture['store'];
+    $installation = $store->storefrontState->publishedConfiguration->installation;
+    $this->actingAs($fixture['user']);
+
+    expect(app(StoreFeatures::class)->enabled($store, 'content'))->toBeFalse();
+    $this->get(route('vendor.themes.index', $store->slug))->assertOk()
+        ->assertInertia(fn (Assert $page) => $page->where('storeAccess.themeCustomization', true));
+    $this->get(route('vendor.themes.edit', [$store->slug, $installation->id]))->assertOk();
+    $this->get(route('vendor.menus.edit', [$store->slug, 'header']))->assertOk();
+    $this->get(route('vendor.themes.lookup', $store->slug).'?type=category')->assertOk();
+    $this->post(route('vendor.themes.assets.upload', $store->slug), ['image' => UploadedFile::fake()->image('trial.png', 64, 64)])->assertSessionHasNoErrors();
+    $asset = $store->themeAssets()->where('original_name', 'trial.png')->firstOrFail();
+    $this->get(route('vendor.themes.assets.private', [$store->slug, $asset->id]))->assertOk();
+    $this->patch(route('vendor.themes.assets.update', [$store->slug, $asset->id]), ['alt_text' => 'Trial image'])->assertSessionHasNoErrors();
+
+    $payload = themePayload($store);
+    $payload['tokens']['primary'] = '#123456';
+    $this->post(route('vendor.themes.preview.create', [$store->slug, $installation->id]), $payload)->assertSessionHasNoErrors()->assertSessionHas('previewUrl');
+    $this->put(route('vendor.themes.draft.save', [$store->slug, $installation->id]), $payload)->assertSessionHasNoErrors();
+    $this->post(route('vendor.themes.publish', [$store->slug, $installation->id]), [
+        'generation' => $store->storefrontState->generation,
+        'lock_version' => $installation->fresh()->draftConfiguration->lock_version,
+        'idempotency_key' => fake()->uuid(),
+    ])->assertSessionHasNoErrors();
+
+    expect($store->fresh()->storefrontState->publishedConfiguration->tokens['primary'])->toBe('#123456');
+    $this->get(route('vendor.resources.index', [$store->slug, 'faqs']))->assertForbidden();
+});
+
+it('keeps paid Basic and ineffective trials out of theme editing', function () {
+    $fixture = basicThemeFixture();
+    $store = $fixture['store'];
+    $installation = $store->storefrontState->publishedConfiguration->installation;
+    $this->actingAs($fixture['user']);
+
+    $fixture['subscription']->update(['status' => 'active']);
+    $this->get(route('vendor.themes.edit', [$store->slug, $installation->id]))->assertForbidden();
+    $this->put(route('vendor.themes.draft.save', [$store->slug, $installation->id]), themePayload($store))->assertForbidden();
+    $this->get(route('vendor.themes.index', $store->slug))->assertInertia(fn (Assert $page) => $page->where('storeAccess.themeCustomization', false));
+
+    $fixture['subscription']->update(['status' => 'trialing', 'period_end' => now()->subSecond()]);
+    $this->get(route('vendor.themes.edit', [$store->slug, $installation->id]))->assertForbidden();
+
+    $fixture['subscription']->update(['period_end' => now()->addMonth()]);
+    $store->storeType->update(['features' => [...$store->storeType->features, 'content' => false]]);
+    $this->get(route('vendor.themes.edit', [$store->slug, $installation->id]))->assertForbidden();
+});
 
 it('assigns exactly one sealed live release and an independent draft to each newly provisioned store', function () {
     foreach (StoreType::query()->whereIn('slug', ['restaurant', 'general-store', 'ecommerce', 'grocery', 'fashion', 'electronics'])->get() as $type) {
@@ -145,17 +210,39 @@ it('keeps uploaded draft media private until the asset is referenced by a publis
     $store = $fixture['store'];
     $this->actingAs($fixture['user'])->post(route('vendor.themes.assets.upload', $store->slug), ['image' => UploadedFile::fake()->image('logo.png', 128, 128), 'alt_text' => 'Shop mark'])->assertSessionHasNoErrors();
     $asset = $store->themeAssets()->where('original_name', 'logo.png')->firstOrFail();
+    expect(session('uploadedThemeAssetId'))->toBe($asset->id);
+    $this->post(route('vendor.themes.assets.upload', $store->slug), ['image' => UploadedFile::fake()->image('favicon.png', 64, 64)])->assertSessionHasNoErrors();
+    $favicon = $store->themeAssets()->where('original_name', 'favicon.png')->firstOrFail();
+    expect(session('uploadedThemeAssetId'))->toBe($favicon->id);
+    $installation = $store->storefrontState->publishedConfiguration->installation;
+    $editor = route('vendor.themes.edit', [$store->slug, $installation->id]);
+    $this->get($editor, [
+        'X-Inertia' => 'true',
+        'X-Inertia-Version' => app(HandleInertiaRequests::class)->version(request()) ?? '',
+        'X-Inertia-Partial-Component' => 'Vendor/Themes/Editor',
+        'X-Inertia-Partial-Data' => 'flash,errors',
+    ])->assertOk()
+        ->assertJsonPath('props.flash.uploadedThemeAssetId', $favicon->id)
+        ->assertJsonMissingPath('props.draft');
+    $this->get(route('vendor.themes.assets.private', [$store->slug, $favicon->id, 'variant' => 'favicon']))->assertOk()->assertHeader('Content-Type', 'image/webp');
     $this->patch(route('vendor.themes.assets.update', [$store->slug, $asset->id]), ['alt_text' => 'Updated shop mark'])->assertSessionHasNoErrors();
     expect($asset->fresh()->alt_text)->toBe('Updated shop mark');
     $this->get(route('vendor.themes.assets.private', [$store->slug, $asset->id]))->assertOk();
     $this->get(route('shop.theme.asset', [$store->slug, $asset->id]))->assertNotFound();
-    $installation = $store->storefrontState->publishedConfiguration->installation;
     $payload = themePayload($store);
     $payload['tokens']['logo_asset_id'] = $asset->id;
+    $payload['tokens']['favicon_asset_id'] = $favicon->id;
     $this->put(route('vendor.themes.draft.save', [$store->slug, $installation->id]), $payload)->assertSessionHasNoErrors();
+    $this->get($editor)
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('draft.tokens.logo_asset_id', $asset->id)
+            ->where('draft.tokens.favicon_asset_id', $favicon->id)
+            ->missing('assets'));
     $this->post(route('vendor.themes.publish', [$store->slug, $installation->id]), ['generation' => 1, 'lock_version' => 2, 'idempotency_key' => fake()->uuid()])->assertSessionHasNoErrors();
     $this->get(route('shop.theme.asset', [$store->slug, $asset->id]))->assertOk()->assertHeader('Content-Type', 'image/webp');
     $this->delete(route('vendor.themes.assets.destroy', [$store->slug, $asset->id]))->assertStatus(422);
+    $this->from($editor)->delete(route('vendor.themes.assets.destroy', [$store->slug, $asset->id]), [], ['X-Inertia' => 'true'])
+        ->assertRedirect($editor)->assertSessionHasErrors('asset');
 });
 
 it('imports legacy content once without changing platform pages or store status', function () {

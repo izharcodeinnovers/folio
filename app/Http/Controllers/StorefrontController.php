@@ -88,7 +88,7 @@ class StorefrontController extends Controller
                 return Inertia::render('Storefront/ThemePage', ['store' => $store, 'content' => $page]);
             }
         }
-        $products = $store->products()->where('status', 'published')->with(['variants' => fn ($q) => $q->where('active', true), 'category:id,name'])->when($request->filled('search'), fn ($q) => $q->where('name', 'like', '%'.$request->string('search')->substr(0, 120).'%'))->when($request->filled('category'), fn ($q) => $q->where('category_id', $request->integer('category')));
+        $products = $store->products()->visibleOnStorefront()->with(['variants' => fn ($q) => $q->where('active', true), 'category:id,name'])->when($request->filled('search'), fn ($q) => $q->where('name', 'like', '%'.$request->string('search')->substr(0, 120).'%'))->when($request->filled('category'), fn ($q) => $q->whereHas('categories', fn ($categories) => $categories->whereKey($request->integer('category'))));
         $request->string('sort')->toString() === 'name' ? $products->orderBy('name') : $products->latest();
 
         return Inertia::render('Storefront/Shop', ['store' => $store, 'products' => $products->paginate(12)->withQueryString(), 'categories' => $store->categories()->where('active', true)->get(['id', 'name']), 'filters' => $request->only('search', 'category', 'sort'), 'sections' => Page::where('store_id', $store->id)->where('status', 'published')->where('type', 'hero')->where(fn ($q) => $q->whereNull('published_at')->orWhere('published_at', '<=', now()))->get(['title', 'body'])]);
@@ -97,7 +97,7 @@ class StorefrontController extends Controller
     public function product(Request $request, Store $store, string $slug): Response
     {
         $this->publicStore($store);
-        $product = $store->products()->where('slug', $slug)->where('status', 'published')->with(['variants' => fn ($q) => $q->where('active', true), 'reviews' => fn ($q) => $q->where('status', 'approved')])->firstOrFail();
+        $product = $store->products()->where('slug', $slug)->visibleOnStorefront()->with(['variants' => fn ($q) => $q->where('active', true), 'reviews' => fn ($q) => $q->where('status', 'approved')])->firstOrFail();
 
         return Inertia::render('Storefront/Product', ['store' => $store, 'product' => $product]);
     }
@@ -122,27 +122,40 @@ class StorefrontController extends Controller
     {
         $this->publicStore($store);
 
-        return Inertia::render('Storefront/Cart', ['store' => $store, 'cart' => $this->cartFor($request, $store)->load('lines.variant.product')]);
+        return Inertia::render('Storefront/Cart', ['store' => $store, 'cart' => $this->cartFor($request, $store)->load(['lines.variant.product', 'lines.product'])]);
     }
 
     public function line(Request $request, Store $store, ?CartLine $line = null): RedirectResponse
     {
         $this->publicStore($store);
-        $data = $request->validate(['product_variant_id' => 'required|integer', 'quantity' => 'required|integer|min:1|max:999']);
+        $data = $request->validate(['product_variant_id' => 'required_without:product_id|nullable|integer', 'product_id' => 'required_without:product_variant_id|nullable|integer', 'quantity' => 'required|integer|min:1|max:999']);
         $cart = $this->cartFor($request, $store);
         DB::transaction(function () use ($cart, $store, $data, $line) {
             $cart = Cart::whereKey($cart->id)->lockForUpdate()->firstOrFail();
             if ($line) {
                 abort_unless($line->cart_id === $cart->id, 404);
             }
-            $variant = ProductVariant::where('store_id', $store->id)->where('active', true)->whereHas('product', fn ($q) => $q->where('status', 'published'))->findOrFail($data['product_variant_id']);
-            $existing = $cart->lines()->where('product_variant_id', $variant->id)->first();
+            $variant = isset($data['product_variant_id'])
+                ? ProductVariant::where('store_id', $store->id)->where('active', true)->findOrFail($data['product_variant_id'])
+                : null;
+            $product = $store->products()->visibleOnStorefront()->findOrFail($data['product_id'] ?? $variant->product_id);
+            $requiresVariant = in_array($product->type, ['physical', 'configurable', 'digital'], true);
+            abort_if($variant && (! $requiresVariant || $variant->product_id !== $product->id), 404);
+            if ($requiresVariant && ! $variant) {
+                throw ValidationException::withMessages(['product_variant_id' => 'Choose your variant']);
+            }
+            if ($product->type === 'downloadable' && ! $product->digital_path) {
+                throw ValidationException::withMessages(['product_id' => 'A download is no longer available.']);
+            }
+            $key = $variant ? ['product_variant_id' => $variant->id] : ['product_id' => $product->id];
+            $existing = $cart->lines()->where($key)->first();
             $quantity = $line ? $data['quantity'] : ($existing?->quantity ?? 0) + $data['quantity'];
-            abort_if($line && $line->product_variant_id !== $variant->id, 404);
-            if ($quantity > 999 || $variant->on_hand - $variant->reserved < $quantity) {
+            abort_if($line && ($line->product_variant_id !== $variant?->id || $line->product_id !== ($variant ? null : $product->id)), 404);
+            $available = $variant ? $variant->on_hand - $variant->reserved : $product->on_hand - $product->reserved;
+            if ($quantity > 999 || (! in_array($product->type, ['downloadable', 'virtual'], true) && $available < $quantity)) {
                 throw ValidationException::withMessages(['quantity' => 'This quantity is not currently available.']);
             }
-            $cart->lines()->updateOrCreate(['product_variant_id' => $variant->id], ['quantity' => $quantity]);
+            $cart->lines()->updateOrCreate($key, ['quantity' => $quantity]);
             $cart->increment('revision');
         }, 3);
 
@@ -172,7 +185,7 @@ class StorefrontController extends Controller
         }
         $quote = $request->session()->get('quote_'.$store->id);
 
-        return Inertia::render('Storefront/Checkout', ['store' => $store, 'cart' => $this->cartFor($request, $store)->load('lines.variant.product'), 'customer' => $customer, 'shippingMethods' => ShippingMethod::where('store_id', $store->id)->where('active', true)->get(), 'quote' => $quote, 'idempotencyKey' => $request->session()->get('checkout_key_'.$store->id, (string) Str::uuid())]);
+        return Inertia::render('Storefront/Checkout', ['store' => $store, 'cart' => $this->cartFor($request, $store)->load(['lines.variant.product', 'lines.product']), 'customer' => $customer, 'shippingMethods' => ShippingMethod::where('store_id', $store->id)->where('active', true)->get(), 'quote' => $quote, 'idempotencyKey' => $request->session()->get('checkout_key_'.$store->id, (string) Str::uuid())]);
     }
 
     public function quote(Request $request, Store $store): RedirectResponse
@@ -265,7 +278,7 @@ class StorefrontController extends Controller
     public function download(Request $request, Store $store, string $number, OrderLine $line): BinaryFileResponse
     {
         $order = $this->authorizedOrder($request, $store, $number);
-        abort_unless($line->order_id === $order->id && $line->type === 'digital' && $line->digital_path && $order->payment_status === 'paid', 404);
+        abort_unless($line->order_id === $order->id && in_array($line->type, ['digital', 'downloadable'], true) && $line->digital_path && $order->payment_status === 'paid', 404);
         abort_if($order->refunds()->whereIn('status', ['requested', 'succeeded'])->exists() || $order->returns()->whereNotIn('status', ['rejected'])->exists(), 403);
         DB::transaction(function () use ($line) {
             $line = OrderLine::whereKey($line->id)->lockForUpdate()->firstOrFail();

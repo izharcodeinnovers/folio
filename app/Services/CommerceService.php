@@ -9,6 +9,7 @@ use App\Models\Customer;
 use App\Models\InventoryMovement;
 use App\Models\Order;
 use App\Models\OutboxMessage;
+use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Refund;
 use App\Models\ReturnRequest;
@@ -36,7 +37,7 @@ class CommerceService
         return DB::transaction(function () use ($store, $cart, $input) {
             $cart = Cart::whereKey($cart->id)->lockForUpdate()->firstOrFail();
             $this->require($cart->store_id === $store->id && $cart->expires_at->isFuture(), 'Your cart has expired.');
-            $lines = $cart->lines()->with('variant.product')->orderBy('product_variant_id')->get();
+            $lines = $cart->lines()->with(['variant.product', 'product'])->orderBy('id')->get();
             $this->require($lines->isNotEmpty(), 'Add products to your cart.');
             $subtotal = 0;
             $physicalQuantity = 0;
@@ -45,16 +46,21 @@ class CommerceService
             $snapshots = [];
             foreach ($lines as $line) {
                 $variant = $line->variant;
-                $product = $variant->product;
-                $this->require($variant->store_id === $store->id && $variant->active && $product && $product->status === 'published', 'An item is no longer available.');
-                $this->require($variant->on_hand - $variant->reserved >= $line->quantity, "Insufficient stock for {$product->name}.");
-                $subtotal += $variant->price_minor * $line->quantity;
-                if ($product->type === 'physical') {
+                $product = $variant?->product ?? $line->product;
+                $this->require($product && $product->store_id === $store->id && $product->status === 'published', 'An item is no longer available.');
+                $this->require($variant ? ($variant->store_id === $store->id && $variant->active) : in_array($product->type, ['simple', 'downloadable', 'virtual'], true), 'An item is no longer available.');
+                $this->require($product->type !== 'downloadable' || (bool) $product->digital_path, 'A download is no longer available.');
+                $this->require(in_array($product->type, ['downloadable', 'virtual'], true) || ($variant ? $variant->on_hand - $variant->reserved : $product->on_hand - $product->reserved) >= $line->quantity, "Insufficient stock for {$product->name}.");
+                $price = $variant?->price_minor ?? $product->price_minor;
+                $this->require($price !== null, 'An item is no longer available.');
+                $subtotal += $price * $line->quantity;
+                if (in_array($product->type, ['physical', 'configurable', 'simple'], true)) {
                     $physicalQuantity += $line->quantity;
-                    $grams += ($variant->weight_grams ?? 0) * $line->quantity;
-                    $missingWeight = $missingWeight || ! $variant->weight_grams;
+                    $weight = $variant?->weight_grams ?? $product->weight_grams;
+                    $grams += ($weight ?? 0) * $line->quantity;
+                    $missingWeight = $missingWeight || ! $weight;
                 }
-                $snapshots[] = ['product_variant_id' => $variant->id, 'name' => $product->name, 'sku' => $variant->sku, 'quantity' => $line->quantity, 'price_minor' => $variant->price_minor, 'type' => $product->type, 'options' => $variant->options, 'digital_path' => $product->digital_path];
+                $snapshots[] = ['product_variant_id' => $variant?->id, 'product_id' => $variant ? null : $product->id, 'name' => $product->name, 'sku' => $variant?->sku ?? $product->sku, 'quantity' => $line->quantity, 'price_minor' => $price, 'type' => $product->type, 'options' => $variant?->options, 'digital_path' => $product->digital_path];
             }
             $discount = 0;
             $coupon = null;
@@ -135,10 +141,19 @@ class CommerceService
             $this->require(in_array($data['payment_method'], $store->settings['payment_methods'] ?? ['offline', 'cod'], true), 'This payment method is unavailable.');
             $order = Order::create(['store_id' => $store->id, 'customer_id' => $customerId, 'checkout_quote_id' => $quote->id, 'coupon_id' => $s['coupon_id'], 'number' => 'ORD-'.Str::upper(Str::random(12)), 'access_token_hash' => hash('sha256', $accessToken), 'idempotency_key' => $data['idempotency_key'], 'request_hash' => $hash, 'email' => $data['email'], 'customer_name' => $data['name'], 'address' => $data['address'], 'currency' => $s['currency'], 'subtotal_minor' => $s['subtotal_minor'], 'discount_minor' => $s['discount_minor'], 'shipping_minor' => $s['shipping_minor'], 'tax_minor' => $s['tax_minor'], 'total_minor' => $s['total_minor'], 'pricing_snapshot' => collect($s)->except('lines')->all(), 'payment_method' => $data['payment_method'], 'status' => $data['payment_method'] === 'cod' ? 'confirmed' : 'pending_payment', 'reservation_expires_at' => now()->addHours($data['payment_method'] === 'cod' ? 168 : 24)]);
             foreach ($s['lines'] as $line) {
-                $variant = ProductVariant::where('store_id', $store->id)->lockForUpdate()->findOrFail($line['product_variant_id']);
-                $this->require($variant->active && $variant->product?->status === 'published' && $variant->price_minor === $line['price_minor'], 'An item changed. Refresh your quote.');
-                $this->require($variant->on_hand - $variant->reserved >= $line['quantity'], "Insufficient stock for {$line['name']}.");
-                $variant->increment('reserved', $line['quantity']);
+                if ($line['product_variant_id']) {
+                    $variant = ProductVariant::where('store_id', $store->id)->lockForUpdate()->findOrFail($line['product_variant_id']);
+                    $this->require($variant->active && $variant->product?->status === 'published' && $variant->price_minor === $line['price_minor'], 'An item changed. Refresh your quote.');
+                    $this->require($variant->on_hand - $variant->reserved >= $line['quantity'], "Insufficient stock for {$line['name']}.");
+                    $variant->increment('reserved', $line['quantity']);
+                } else {
+                    $product = Product::where('store_id', $store->id)->lockForUpdate()->findOrFail($line['product_id']);
+                    $this->require($product->status === 'published' && in_array($product->type, ['simple', 'downloadable', 'virtual'], true) && $product->price_minor === $line['price_minor'], 'An item changed. Refresh your quote.');
+                    if ($product->type === 'simple') {
+                        $this->require($product->on_hand - $product->reserved >= $line['quantity'], "Insufficient stock for {$line['name']}.");
+                        $product->increment('reserved', $line['quantity']);
+                    }
+                }
                 $order->lines()->create($line + ['download_limit' => 10, 'download_expires_at' => now()->addDays(365)]);
             }
             $order->payments()->create(['method' => $data['payment_method'], 'amount_minor' => $order->total_minor, 'currency' => $order->currency]);
@@ -161,7 +176,10 @@ class CommerceService
             $this->require($order->status !== 'cancelled', 'Cancelled orders cannot be marked paid; reconcile the payment manually.');
             $payment = $order->payments()->lockForUpdate()->firstOrFail();
             $payment->update(['status' => 'captured', 'reference' => $reference, 'captured_at' => now()]);
-            $order->update(['payment_status' => 'paid', 'paid_at' => now(), 'status' => $order->fulfillment_status === 'fulfilled' ? 'completed' : 'confirmed', 'reservation_expires_at' => null]);
+            $delivered = $order->lines()->whereIn('type', ['downloadable', 'virtual'])->whereColumn('fulfilled_quantity', '<', 'quantity')->update(['fulfilled_quantity' => DB::raw('quantity')]);
+            $remaining = $order->lines()->whereColumn('fulfilled_quantity', '<', 'quantity')->exists();
+            $fulfillmentStatus = $remaining ? ($delivered ? 'partial' : $order->fulfillment_status) : 'fulfilled';
+            $order->update(['payment_status' => 'paid', 'paid_at' => now(), 'fulfillment_status' => $fulfillmentStatus, 'status' => $remaining ? 'confirmed' : 'completed', 'reservation_expires_at' => null]);
             $this->event($order, 'payment_captured', 'Payment confirmed: '.$reference);
             OutboxMessage::firstOrCreate(['event_key' => "order:{$order->id}:paid"], ['type' => 'order.paid', 'payload' => ['order_id' => $order->id]]);
         }, 3);
@@ -175,9 +193,12 @@ class CommerceService
                 return;
             }
             $this->require($order->payment_status !== 'paid' && $order->fulfillment_status === 'unfulfilled', 'Only unpaid, unfulfilled orders can be cancelled.');
-            foreach ($order->lines()->orderBy('product_variant_id')->get() as $line) {
-                $variant = ProductVariant::whereKey($line->product_variant_id)->lockForUpdate()->firstOrFail();
-                $variant->decrement('reserved', $line->quantity);
+            foreach ($order->lines()->orderBy('id')->get() as $line) {
+                if ($line->product_variant_id) {
+                    ProductVariant::whereKey($line->product_variant_id)->lockForUpdate()->firstOrFail()->decrement('reserved', $line->quantity);
+                } elseif ($line->type === 'simple') {
+                    Product::withTrashed()->whereKey($line->product_id)->lockForUpdate()->firstOrFail()->decrement('reserved', $line->quantity);
+                }
             }
             if ($order->coupon_id) {
                 Coupon::whereKey($order->coupon_id)->decrement('used');
@@ -198,6 +219,17 @@ class CommerceService
         }, 3);
     }
 
+    public function adjustProduct(Product $product, int $quantity, string $reason, ?int $actorId): void
+    {
+        DB::transaction(function () use ($product, $quantity, $reason, $actorId): void {
+            $product = Product::withTrashed()->whereKey($product->id)->lockForUpdate()->firstOrFail();
+            $hasHistoricalSimpleOrders = $product->directOrderLines()->where('type', 'simple')->exists();
+            $this->require(($product->type === 'simple' || $hasHistoricalSimpleOrders) && $product->on_hand + $quantity >= $product->reserved, 'Adjustment would reduce stock below reserved quantity.', 'quantity');
+            $product->increment('on_hand', $quantity);
+            InventoryMovement::create(['store_id' => $product->store_id, 'product_id' => $product->id, 'actor_id' => $actorId, 'quantity' => $quantity, 'reason' => $reason, 'operation_key' => (string) Str::uuid()]);
+        }, 3);
+    }
+
     public function ship(Order $order, array $data): Shipment
     {
         return DB::transaction(function () use ($order, $data) {
@@ -212,13 +244,22 @@ class CommerceService
                     continue;
                 }
                 $this->require($quantity > 0 && $quantity <= $line->quantity - $line->fulfilled_quantity, 'Shipment quantity exceeds the remaining order quantity.');
-                $variant = ProductVariant::whereKey($line->product_variant_id)->lockForUpdate()->firstOrFail();
-                $this->require($variant->reserved >= $quantity && $variant->on_hand >= $quantity, 'Reserved stock is unavailable.');
-                $variant->decrement('reserved', $quantity);
-                $variant->decrement('on_hand', $quantity);
+                if ($line->product_variant_id) {
+                    $variant = ProductVariant::whereKey($line->product_variant_id)->lockForUpdate()->firstOrFail();
+                    $this->require($variant->reserved >= $quantity && $variant->on_hand >= $quantity, 'Reserved stock is unavailable.');
+                    $variant->decrement('reserved', $quantity);
+                    $variant->decrement('on_hand', $quantity);
+                    $movement = ['product_variant_id' => $variant->id];
+                } else {
+                    $product = Product::withTrashed()->whereKey($line->product_id)->lockForUpdate()->firstOrFail();
+                    $this->require($line->type === 'simple' && $product->reserved >= $quantity && $product->on_hand >= $quantity, 'Reserved stock is unavailable.');
+                    $product->decrement('reserved', $quantity);
+                    $product->decrement('on_hand', $quantity);
+                    $movement = ['product_id' => $product->id];
+                }
                 $line->increment('fulfilled_quantity', $quantity);
                 $shipment->lines()->create(['order_line_id' => $line->id, 'quantity' => $quantity]);
-                InventoryMovement::create(['store_id' => $order->store_id, 'product_variant_id' => $variant->id, 'quantity' => -$quantity, 'reason' => 'Shipment '.$order->number, 'operation_key' => "shipment:{$shipment->id}:line:{$line->id}"]);
+                InventoryMovement::create($movement + ['store_id' => $order->store_id, 'quantity' => -$quantity, 'reason' => 'Shipment '.$order->number, 'operation_key' => "shipment:{$shipment->id}:line:{$line->id}"]);
                 $count++;
             }
             $this->require($count > 0, 'Select at least one item to fulfill.');
@@ -282,7 +323,12 @@ class CommerceService
                     $orderLine = $order->lines()->findOrFail($line->order_line_id);
                     $orderLine->increment('returned_quantity', $line->quantity);
                     if ($data['restock'] && ! $line->restocked) {
-                        $this->adjust(ProductVariant::findOrFail($orderLine->product_variant_id), $line->quantity, 'Inspected return '.$return->id, $actorId);
+                        $this->require($orderLine->product_variant_id || $orderLine->type === 'simple', 'Virtual and downloadable products have no stock to restore.', 'restock');
+                        if ($orderLine->product_variant_id) {
+                            $this->adjust(ProductVariant::findOrFail($orderLine->product_variant_id), $line->quantity, 'Inspected return '.$return->id, $actorId);
+                        } else {
+                            $this->adjustProduct(Product::withTrashed()->findOrFail($orderLine->product_id), $line->quantity, 'Inspected return '.$return->id, $actorId);
+                        }
                         $line->update(['restocked' => true]);
                     }
                 }

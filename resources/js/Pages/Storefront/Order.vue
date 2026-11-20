@@ -111,7 +111,7 @@ function print() {
                                         </p>
                                         <a
                                             v-if="
-                                                line.type === 'digital' &&
+                                                ['digital', 'downloadable'].includes(line.type) &&
                                                 order.payment_status === 'paid'
                                             "
                                             :href="

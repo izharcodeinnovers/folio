@@ -1,11 +1,11 @@
 <script setup>
 import { t } from "@/Composables/useDisplayPreferences";
 import { uuid } from "@/Composables/useUuid";
-import { router } from "@inertiajs/vue3";
+import ThemeImageField from "@/Components/ThemeImageField.vue";
 import { ref } from "vue";
 
-const props = defineProps({ section: Object, assets: Array, store: Object });
-const uploading = ref(false);
+const props = defineProps({ section: Object, store: Object, disabled: Boolean });
+const emit = defineEmits(["upload"]);
 const draggedIndex = ref(null);
 
 function add() {
@@ -62,41 +62,13 @@ function setDesktopImage(item, value) {
     item.image_asset_id = item.desktop_image_asset_id;
 }
 
-function setMobileImage(item, value) {
-    item.mobile_image_asset_id = value ? Number(value) : null;
-}
-
-function previewUrl(assetId) {
-    return assetId
-        ? `${route("vendor.themes.assets.private", [props.store.slug, assetId])}?variant=small`
-        : null;
-}
-
-function uploadImage(event, item, field) {
-    const file = event.target.files?.[0];
-    if (!file || uploading.value) return;
-
-    const data = new FormData();
-    data.append("image", file);
-    data.append("alt_text", item.alt_text || file.name);
-    uploading.value = true;
-    router.post(route("vendor.themes.assets.upload", props.store.slug), data, {
-        forceFormData: true,
-        preserveScroll: true,
-        onSuccess: (page) => {
-            const asset = page.props.assets?.[0];
-            if (!asset) return;
-
-            item[field] = asset.id;
-            if (field === "desktop_image_asset_id") {
-                item.image_asset_id = asset.id;
-            }
-            item.alt_text ||= asset.alt_text || asset.original_name;
-        },
-        onFinish: () => {
-            uploading.value = false;
-            event.target.value = "";
-        },
+function upload(file, finish, item, field) {
+    emit("upload", file, finish, (id) => {
+        if (field === "desktop_image_asset_id") {
+            setDesktopImage(item, id);
+        } else {
+            item[field] = id;
+        }
     });
 }
 </script>
@@ -141,26 +113,23 @@ function uploadImage(event, item, field) {
                 />{{ t('Slide enabled') }}</label>
 
             <div class="grid gap-3 sm:grid-cols-2">
-                <div class="space-y-2 rounded-lg border border-slate-100 p-2.5">
-                    <label class="block text-xs font-medium text-slate-700">{{ t('Desktop banner image') }}</label>
-                    <img v-if="previewUrl(desktopImage(item))" :src="previewUrl(desktopImage(item))" :alt="item.alt_text || 'Desktop banner preview'" class="aspect-[16/7] w-full rounded-md bg-slate-100 object-cover" />
-                    <div v-else class="flex aspect-[16/7] items-center justify-center rounded-md bg-slate-100 text-xs text-slate-500">{{ t('Choose or upload an image') }}</div>
-                    <select class="w-full" :value="desktopImage(item)" @change="setDesktopImage(item, $event.target.value)">
-                        <option value="">{{ t('Choose from media library') }}</option>
-                        <option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.original_name }}</option>
-                    </select>
-                    <input type="file" accept="image/jpeg,image/png,image/webp" class="w-full text-xs" :disabled="uploading" :aria-label="t(&quot;Upload desktop banner image&quot;)" @change="uploadImage($event, item, 'desktop_image_asset_id')" />
-                </div>
-                <div class="space-y-2 rounded-lg border border-slate-100 p-2.5">
-                    <label class="block text-xs font-medium text-slate-700">{{ t('Mobile banner image') }}<span class="font-normal text-slate-400">{{ t('(optional)') }}</span></label>
-                    <img v-if="previewUrl(item.mobile_image_asset_id)" :src="previewUrl(item.mobile_image_asset_id)" :alt="item.alt_text || 'Mobile banner preview'" class="aspect-[16/7] w-full rounded-md bg-slate-100 object-cover" />
-                    <div v-else class="flex aspect-[16/7] items-center justify-center rounded-md bg-slate-100 text-xs text-slate-500">{{ t('Uses desktop image when empty') }}</div>
-                    <select class="w-full" :value="item.mobile_image_asset_id || ''" @change="setMobileImage(item, $event.target.value)">
-                        <option value="">{{ t('Use desktop image') }}</option>
-                        <option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.original_name }}</option>
-                    </select>
-                    <input type="file" accept="image/jpeg,image/png,image/webp" class="w-full text-xs" :disabled="uploading" :aria-label="t(&quot;Upload mobile banner image&quot;)" @change="uploadImage($event, item, 'mobile_image_asset_id')" />
-                </div>
+                <ThemeImageField
+                    :store="store"
+                    label="Desktop banner image"
+                    :asset-id="desktopImage(item)"
+                    :disabled="disabled"
+                    @upload="(file, finish) => upload(file, finish, item, 'desktop_image_asset_id')"
+                    @remove="setDesktopImage(item, null)"
+                />
+                <ThemeImageField
+                    :store="store"
+                    label="Mobile banner image"
+                    :asset-id="item.mobile_image_asset_id"
+                    empty-text="Uses desktop image when empty"
+                    :disabled="disabled"
+                    @upload="(file, finish) => upload(file, finish, item, 'mobile_image_asset_id')"
+                    @remove="item.mobile_image_asset_id = null"
+                />
             </div>
 
             <label class="block text-xs">{{ t('Image description') }}<input v-model="item.alt_text" class="mt-1 w-full" maxlength="250" /></label>
@@ -214,7 +183,14 @@ function uploadImage(event, item, field) {
                 <label class="block text-xs">{{ t('Answer') }}<textarea v-model="item.answer" class="mt-1 w-full" maxlength="5000" rows="3"></textarea></label>
             </template>
             <template v-else>
-                <label class="block text-xs">{{ t('Image') }}<select v-model="item.image_asset_id" class="mt-1 w-full"><option :value="null">{{ t('Choose an image') }}</option><option v-for="asset in assets" :key="asset.id" :value="asset.id">{{ asset.original_name }}</option></select></label>
+                <ThemeImageField
+                    :store="store"
+                    label="Image"
+                    :asset-id="item.image_asset_id"
+                    :disabled="disabled"
+                    @upload="(file, finish) => upload(file, finish, item, 'image_asset_id')"
+                    @remove="item.image_asset_id = null"
+                />
                 <label class="block text-xs">{{ t('Image description') }}<input v-model="item.alt_text" class="mt-1 w-full" maxlength="250" /></label>
             </template>
         </div>

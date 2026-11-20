@@ -340,7 +340,7 @@ function editAddress(a) {
                                             {{
                                                 money(
                                                     entry.product.variants[0]
-                                                        ?.price_minor,
+                                                        ?.price_minor ?? entry.product.price_minor,
                                                     store.currency,
                                                 )
                                             }}

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\BillingInvoice;
+use App\Models\Category;
 use App\Models\Coupon;
 use App\Models\Customer;
 use App\Models\PlatformAdmin;
@@ -38,6 +39,41 @@ it('denies cross tenant store and product mutations without changing data', func
     expect($f['product']->fresh()->deleted_at)->toBeNull();
 });
 
+it('deletes a product from vendor and storefront listings while keeping order history', function () {
+    $fixture = commerceFixture();
+    [$cart, $quote, $orderData] = commerceQuote($fixture);
+    $order = app(CommerceService::class)->place($fixture['store'], $cart, $orderData, null, 'deleted-product-proof');
+
+    $this->actingAs($fixture['user'])->delete(route('vendor.products.destroy', [$fixture['store'], $fixture['product']]))
+        ->assertRedirect(route('vendor.products.index', $fixture['store']))
+        ->assertSessionHas('success', 'Product deleted. Existing orders remain available.');
+
+    $this->assertSoftDeleted($fixture['product']);
+    expect(Product::withTrashed()->findOrFail($fixture['product']->id)->status)->toBe('published');
+    $this->assertDatabaseHas('order_lines', ['order_id' => $order->id, 'product_variant_id' => $fixture['variant']->id]);
+    $this->assertDatabaseHas('audit_logs', ['store_id' => $fixture['store']->id, 'action' => 'product.deleted', 'subject' => 'product:'.$fixture['product']->id]);
+    $this->get(route('vendor.products.index', $fixture['store']))->assertInertia(fn (Assert $page) => $page->has('products.data', 0));
+    $this->get(route('shop.product', [$fixture['store']->slug, $fixture['product']->slug]))->assertNotFound();
+});
+
+it('rejects archived product status from the product form', function () {
+    $fixture = commerceFixture();
+    $this->actingAs($fixture['user'])->post(route('vendor.products.store', $fixture['store']), [
+        'name' => 'Archive attempt', 'slug' => 'archive-attempt', 'type' => 'physical', 'status' => 'archived',
+        'variants' => [['name' => 'Default', 'sku' => 'ARCHIVE-ATTEMPT', 'price_minor' => 1000, 'reorder_point' => 5]],
+    ])->assertSessionHasErrors('status');
+
+    $this->assertDatabaseMissing('products', ['store_id' => $fixture['store']->id, 'slug' => 'archive-attempt']);
+});
+
+it('does not show historical archived products in the vendor product grid', function () {
+    $fixture = commerceFixture();
+    Product::factory()->create(['store_id' => $fixture['store']->id, 'status' => 'archived']);
+
+    $this->actingAs($fixture['user'])->get(route('vendor.products.index', $fixture['store']).'?status=archived')
+        ->assertInertia(fn (Assert $page) => $page->has('products.data', 1)->where('filters.status', null));
+});
+
 it('rejects warehouse staff attempting finance and unassigned store access', function () {
     $f = commerceFixture();
     $staff = User::factory()->create();
@@ -58,6 +94,56 @@ it('creates and updates products with scoped variants and traceable opening stoc
     $data['variants'][0]['id'] = $product->variants->first()->id;
     $this->post(route('vendor.products.update', [$f['store'], $product]), $data)->assertSessionHasNoErrors();
     $this->assertDatabaseHas('products', ['id' => $product->id, 'name' => 'Updated product']);
+});
+
+it('saves multiple nested categories and filters the storefront by either category', function () {
+    $fixture = commerceFixture();
+    $parent = Category::create(['store_id' => $fixture['store']->id, 'name' => 'Clothing', 'slug' => 'clothing', 'active' => true]);
+    $child = Category::create(['store_id' => $fixture['store']->id, 'parent_id' => $parent->id, 'name' => 'Dresses', 'slug' => 'dresses', 'active' => true]);
+    $other = Category::create(['store_id' => $fixture['store']->id, 'name' => 'Sale', 'slug' => 'sale', 'active' => true]);
+    $data = [
+        'name' => 'Summer dress', 'slug' => 'summer-dress', 'type' => 'physical', 'status' => 'published',
+        'category_ids' => [$child->id, $other->id],
+        'variants' => [['name' => 'Default', 'sku' => 'DRESS-1', 'price_minor' => 2500, 'reorder_point' => 2]],
+    ];
+
+    $this->actingAs($fixture['user'])->get(route('vendor.products.create', $fixture['store']))
+        ->assertInertia(fn (Assert $page) => $page->where('categories.0.id', $parent->id)->where('categories.1.parent_id', $parent->id));
+    $this->post(route('vendor.products.store', $fixture['store']), $data)->assertSessionHasNoErrors();
+    $product = Product::where('slug', 'summer-dress')->firstOrFail();
+    expect($product->categories()->pluck('categories.id')->all())->toEqualCanonicalizing([$child->id, $other->id]);
+    $this->assertDatabaseHas('products', ['id' => $product->id, 'category_id' => $child->id]);
+
+    foreach ([$child, $other] as $category) {
+        $this->get(route('shop.products', ['store' => $fixture['store']->slug, 'category' => $category->id]))
+            ->assertInertia(fn (Assert $page) => $page->has('products.data', 1)->where('products.data.0.id', $product->id));
+    }
+
+    $this->get(route('vendor.products.edit', [$fixture['store'], $product]))
+        ->assertInertia(fn (Assert $page) => $page->has('product.categories', 2));
+    $data['category_ids'] = [$parent->id];
+    $data['variants'][0]['id'] = $product->variants()->value('id');
+    $this->post(route('vendor.products.update', [$fixture['store'], $product]), $data)->assertSessionHasNoErrors();
+    expect($product->fresh()->categories()->pluck('categories.id')->all())->toBe([$parent->id]);
+    $this->assertDatabaseMissing('category_product', ['product_id' => $product->id, 'category_id' => $child->id]);
+});
+
+it('rejects categories from another store and duplicate selections', function () {
+    $fixture = commerceFixture();
+    $foreign = Category::create(['store_id' => Store::factory()->create()->id, 'name' => 'Foreign', 'slug' => 'foreign', 'active' => true]);
+    $local = Category::create(['store_id' => $fixture['store']->id, 'name' => 'Local', 'slug' => 'local', 'active' => true]);
+    $data = [
+        'name' => 'Scoped product', 'slug' => 'scoped-product', 'type' => 'physical', 'status' => 'draft',
+        'category_ids' => [$local->id, $foreign->id],
+        'variants' => [['name' => 'Default', 'sku' => 'SCOPED-1', 'price_minor' => 1000, 'reorder_point' => 2]],
+    ];
+
+    $this->actingAs($fixture['user'])->post(route('vendor.products.store', $fixture['store']), $data)
+        ->assertSessionHasErrors('category_ids.1');
+    $this->assertDatabaseMissing('products', ['store_id' => $fixture['store']->id, 'slug' => 'scoped-product']);
+
+    $data['category_ids'] = [$local->id, $local->id];
+    $this->post(route('vendor.products.store', $fixture['store']), $data)->assertSessionHasErrors('category_ids.0');
 });
 
 it('calculates shipping discounts and inclusive and exclusive taxes from database rules', function () {

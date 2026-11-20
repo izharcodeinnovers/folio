@@ -6,6 +6,7 @@ use App\Models\ProductReview;
 use App\Models\SectionTemplate;
 use App\Models\Store;
 use App\Models\ThemeConfiguration;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class SectionDataResolver
@@ -31,9 +32,9 @@ class SectionDataResolver
             $settings = $section->settings ?? [];
             $data = [];
             if (in_array($key, ['featured_products', 'new_arrivals', 'bestsellers', 'restaurant_menu'], true)) {
-                $query = $store->products()->where('status', 'published')->with(['variants' => fn ($q) => $q->where('active', true), 'category:id,name']);
+                $query = $store->products()->visibleOnStorefront()->with(['variants' => fn ($q) => $q->where('active', true), 'category:id,name']);
                 if (isset($settings['category_id'])) {
-                    $query->where('category_id', $settings['category_id']);
+                    $query->whereHas('categories', fn ($categories) => $categories->whereKey($settings['category_id']));
                 }
                 if (! empty($settings['product_ids'])) {
                     $query->whereIn('id', $settings['product_ids']);
@@ -41,7 +42,10 @@ class SectionDataResolver
                 if ($key === 'featured_products') {
                     $query->where('featured', true);
                 } elseif ($key === 'bestsellers') {
-                    $query->withSum(['orderLines as sales_count' => fn ($q) => $q->whereHas('order', fn ($q) => $q->where('payment_status', 'paid'))], 'quantity')->orderByDesc('sales_count');
+                    $paidOrders = fn ($query) => $query->whereHas('order', fn ($order) => $order->where('payment_status', 'paid'));
+                    $query->withSum(['orderLines as sales_count' => $paidOrders], 'quantity')
+                        ->withSum(['directOrderLines as direct_sales_count' => $paidOrders], 'quantity')
+                        ->orderByRaw('COALESCE(sales_count, 0) + COALESCE(direct_sales_count, 0) DESC');
                 } else {
                     $query->latest();
                 }
@@ -59,15 +63,21 @@ class SectionDataResolver
                 if ($data['categories']->isEmpty()) {
                     return null;
                 }
-                $images = $store->products()->where('status', 'published')->whereIn('category_id', $data['categories']->pluck('id'))
-                    ->whereNotNull('image_path')->orderBy('id')->get(['category_id', 'image_path'])
+                $images = DB::table('category_product')->join('products', 'products.id', '=', 'category_product.product_id')
+                    ->where('products.store_id', $store->id)->whereNull('products.deleted_at')->where('products.status', 'published')
+                    ->where(fn ($query) => $query->whereIn('products.type', ['simple', 'downloadable', 'virtual'])
+                        ->orWhereExists(fn ($variants) => $variants->selectRaw('1')->from('product_variants')
+                            ->whereColumn('product_variants.product_id', 'products.id')->where('product_variants.active', true)))
+                    ->whereIn('category_product.category_id', $data['categories']->pluck('id'))
+                    ->whereNotNull('products.image_path')->orderBy('products.id')
+                    ->get(['category_product.category_id', 'products.image_path'])
                     ->unique('category_id')->pluck('image_path', 'category_id');
                 $data['categories']->each(function ($category) use ($images): void {
                     $category->image_url = isset($images[$category->id]) ? Storage::disk('public')->url($images[$category->id]) : null;
                 });
             } elseif ($key === 'testimonials') {
                 $data['reviews'] = ProductReview::where('store_id', $store->id)->where('status', 'approved')
-                    ->whereHas('product', fn ($query) => $query->where('status', 'published'))
+                    ->whereHas('product', fn ($query) => $query->visibleOnStorefront())
                     ->limit(8)->get(['id', 'rating', 'body']);
                 if ($data['reviews']->isEmpty()) {
                     return null;

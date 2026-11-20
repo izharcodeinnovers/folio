@@ -7,6 +7,7 @@ use App\Models\Customer;
 use App\Models\InventoryMovement;
 use App\Models\Invitation;
 use App\Models\NotificationDelivery;
+use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Refund;
 use App\Models\Store;
@@ -116,7 +117,7 @@ class WorkspaceController extends Controller
     {
         app(AccessService::class)->store($request->user(), $store, 'inventory');
 
-        return Inertia::render('Vendor/Inventory', ['store' => $store, 'filters' => $request->only('search', 'low'), 'variants' => ProductVariant::where('store_id', $store->id)->with('product:id,name')->where('active', true)->when($request->filled('search'), fn ($q) => $q->where('sku', 'like', '%'.$request->string('search')->substr(0, 120).'%'))->when($request->boolean('low'), fn ($q) => $q->whereRaw('on_hand - reserved <= reorder_point'))->latest()->paginate(20)->withQueryString(), 'movements' => InventoryMovement::where('store_id', $store->id)->with('variant:id,sku')->latest()->limit(20)->get()]);
+        return Inertia::render('Vendor/Inventory', ['store' => $store, 'filters' => $request->only('search', 'low'), 'variants' => ProductVariant::where('store_id', $store->id)->with('product:id,name')->where('active', true)->when($request->filled('search'), fn ($q) => $q->where('sku', 'like', '%'.$request->string('search')->substr(0, 120).'%'))->when($request->boolean('low'), fn ($q) => $q->whereRaw('on_hand - reserved <= reorder_point'))->latest()->paginate(20, ['*'], 'variants_page')->withQueryString(), 'simpleProducts' => Product::where('store_id', $store->id)->where('type', 'simple')->when($request->filled('search'), fn ($q) => $q->where('sku', 'like', '%'.$request->string('search')->substr(0, 120).'%'))->when($request->boolean('low'), fn ($q) => $q->whereRaw('on_hand - reserved <= reorder_point'))->latest()->paginate(20, ['*'], 'simple_page')->withQueryString(), 'movements' => InventoryMovement::where('store_id', $store->id)->with(['variant:id,sku', 'product:id,sku'])->latest()->limit(20)->get()]);
     }
 
     public function adjust(Request $request, Store $store, ProductVariant $variant): RedirectResponse
@@ -125,6 +126,16 @@ class WorkspaceController extends Controller
         abort_unless($variant->store_id === $store->id, 404);
         $data = $request->validate(['quantity' => 'required|integer|not_in:0|min:-1000000|max:1000000', 'reason' => 'required|string|min:3|max:250']);
         app(CommerceService::class)->adjust($variant, $data['quantity'], $data['reason'], $request->user()->id);
+
+        return back()->with('success', 'Stock adjustment recorded.');
+    }
+
+    public function adjustProduct(Request $request, Store $store, Product $product): RedirectResponse
+    {
+        app(AccessService::class)->store($request->user(), $store, 'inventory');
+        abort_unless($product->store_id === $store->id && $product->type === 'simple', 404);
+        $data = $request->validate(['quantity' => 'required|integer|not_in:0|min:-1000000|max:1000000', 'reason' => 'required|string|min:3|max:250']);
+        app(CommerceService::class)->adjustProduct($product, $data['quantity'], $data['reason'], $request->user()->id);
 
         return back()->with('success', 'Stock adjustment recorded.');
     }

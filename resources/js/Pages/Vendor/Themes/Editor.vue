@@ -1,9 +1,10 @@
 <script setup>
 import { t } from "@/Composables/useDisplayPreferences";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Head, Link, router, usePage } from "@inertiajs/vue3";
+import { Head, Link, router } from "@inertiajs/vue3";
 import WorkspaceLayout from "@/Layouts/WorkspaceLayout.vue";
 import ConfirmDialog from "@/Components/ConfirmDialog.vue";
+import ThemeImageField from "@/Components/ThemeImageField.vue";
 import SectionItemsEditor from "@/Components/SectionItemsEditor.vue";
 import NavigationMenuBuilder from "@/Components/NavigationMenuBuilder.vue";
 import SectionLayoutControls from "@/Components/SectionLayoutControls.vue";
@@ -14,36 +15,41 @@ const props = defineProps({
     installation: Object,
     draft: Object,
     templates: Array,
-    assets: Array,
     generation: Number,
     canPublish: Boolean,
     menuSection: String,
 });
 const editorTitle = computed(() => props.menuSection ? `${props.menuSection === "header" ? "Header" : "Footer"} menu` : `Customize ${props.installation.name}`);
-const inertiaPage = usePage();
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const document = ref(clone(props.draft));
-const media = ref(clone(props.assets));
 const selectedPage = ref(0);
 const selectedSection = ref(null);
 const activePane = ref(props.menuSection ? "pages" : "inspector");
-const width = ref("desktop");
-const previewUrl = ref(null);
 const busy = ref(false);
 const errors = ref({});
 const confirmAction = ref(null);
 const dragFrom = ref(null);
 const uploading = ref(false);
-const pendingAsset = ref(null);
+const brandingFields = [
+    {
+        token: "logo_asset_id",
+        label: "Logo Upload",
+        variant: "medium",
+        guidance: "Recommended: 320 × 100 px, under 200 KB. Use a transparent PNG or WebP for best results.",
+    },
+    {
+        token: "favicon_asset_id",
+        label: "Favicon Upload",
+        variant: "favicon",
+        guidance: "Recommended: 64 × 64 px, under 50 KB. Use a square PNG or WebP.",
+    },
+];
 const currentPage = computed(() => document.value.pages[selectedPage.value]);
 const currentSection = computed(
     () => currentPage.value?.sections[selectedSection.value] || null,
 );
 const dirty = computed(
     () => JSON.stringify(document.value) !== JSON.stringify(props.draft),
-);
-const previewWidth = computed(
-    () => ({ mobile: "390px", tablet: "768px", desktop: "100%" })[width.value],
 );
 const pageHref = (page) =>
     page.slug === "__home__"
@@ -61,18 +67,6 @@ watch(
         );
         selectedSection.value = null;
         errors.value = {};
-    },
-);
-watch(
-    () => props.assets,
-    (assets) => {
-        media.value = clone(assets);
-    },
-);
-watch(
-    () => inertiaPage.props.flash?.previewUrl,
-    (url) => {
-        if (url) previewUrl.value = url;
     },
 );
 function beforeUnload(event) {
@@ -120,21 +114,6 @@ function save() {
     busy.value = true;
     router.put(
         route("vendor.themes.draft.save", [
-            props.store.slug,
-            props.installation.id,
-        ]),
-        payload(),
-        {
-            preserveScroll: true,
-            onError: (issues) => (errors.value = issues),
-            onFinish: () => (busy.value = false),
-        },
-    );
-}
-function preview() {
-    busy.value = true;
-    router.post(
-        route("vendor.themes.preview.create", [
             props.store.slug,
             props.installation.id,
         ]),
@@ -275,43 +254,36 @@ function targetChanged(item) {
                 ? { value: "" }
                 : { id: null };
 }
-function upload(event) {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const form = new FormData();
-    form.append("image", file);
-    form.append("alt_text", file.name);
+function uploadImage(file, finish, assign) {
+    if (busy.value || uploading.value) {
+        finish("Wait for the current change to finish.");
+        return;
+    }
+
     uploading.value = true;
-    router.post(route("vendor.themes.assets.upload", props.store.slug), form, {
+    let message = "The upload could not be confirmed. Try again.";
+    router.post(route("vendor.themes.assets.upload", props.store.slug), { image: file }, {
         forceFormData: true,
         preserveScroll: true,
+        only: ["flash", "errors"],
+        onSuccess: (page) => {
+            const assetId = page.props.flash?.uploadedThemeAssetId;
+            if (assetId) {
+                assign(assetId);
+                message = null;
+            }
+        },
+        onError: (issues) => { message = issues.image || message; },
         onFinish: () => {
             uploading.value = false;
-            event.target.value = "";
+            finish(message);
         },
     });
 }
-function saveAsset(asset) {
-    router.patch(
-        route("vendor.themes.assets.update", [props.store.slug, asset.id]),
-        { alt_text: asset.alt_text || null },
-        { preserveScroll: true },
-    );
-}
-function removeAsset() {
-    if (!pendingAsset.value) return;
-    router.delete(
-        route("vendor.themes.assets.destroy", [
-            props.store.slug,
-            pendingAsset.value.id,
-        ]),
-        {
-            preserveScroll: true,
-            onFinish: () => {
-                pendingAsset.value = null;
-            },
-        },
-    );
+
+function uploadSectionImage(file, finish) {
+    const settings = currentSection.value.settings;
+    uploadImage(file, finish, (id) => { settings.image_asset_id = id; });
 }
 </script>
 
@@ -350,25 +322,19 @@ function removeAsset() {
                         <button
                             type="button"
                             class="btn-secondary"
-                            :disabled="busy"
-                            @click="preview"
-                        >{{ t('Preview') }}</button
-                        ><button
-                            type="button"
-                            class="btn-secondary"
-                            :disabled="busy"
+                            :disabled="busy || uploading"
                             @click="confirmAction = 'reset'"
                         >{{ t('Reset draft') }}</button
                         ><button
                             type="button"
                             class="btn-secondary"
-                            :disabled="busy"
+                            :disabled="busy || uploading"
                             @click="confirmAction = 'reset-default'"
                         >{{ t('Theme defaults') }}</button
                         ><button
                             type="button"
                             class="btn-secondary"
-                            :disabled="busy || !dirty"
+                            :disabled="busy || uploading || !dirty"
                             @click="save"
                         >
                             {{ busy ? t('Working…') : t('Save draft') }}</button
@@ -376,7 +342,7 @@ function removeAsset() {
                             v-if="canPublish"
                             type="button"
                             class="btn-primary"
-                            :disabled="busy || dirty"
+                            :disabled="busy || uploading || dirty"
                             @click="confirmAction = 'publish'"
                         >{{ t('Publish') }}</button>
                     </div>
@@ -408,17 +374,16 @@ function removeAsset() {
                     :store="store"
                 />
                 <div
-                    class="grid gap-5"
-                    :class="menuSection ? 'xl:grid-cols-[280px_minmax(0,1fr)_330px]' : 'xl:grid-cols-[minmax(0,1fr)_330px]'"
+                    class="grid items-start gap-5 xl:grid-cols-[280px_minmax(0,1fr)]"
                 >
                     <aside
-                        v-if="menuSection"
                         class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
                         :class="activePane === 'pages' ? '' : 'hidden xl:block'"
                     >
                         <div class="mb-5 flex items-center justify-between">
                             <h2 class="font-semibold">{{ t('Pages') }}</h2>
                             <button
+                                v-if="menuSection"
                                 type="button"
                                 class="rounded-lg border px-2 py-1 text-xs font-semibold hover:bg-slate-50"
                                 @click="addPage"
@@ -524,66 +489,6 @@ function removeAsset() {
                             </details>
                         </div>
                     </aside>
-                    <section
-                        class="min-w-0 rounded-2xl border border-slate-200 bg-slate-100 p-3 shadow-sm"
-                        :class="
-                            activePane === 'preview' ? '' : 'hidden xl:block'
-                        "
-                    >
-                        <div
-                            class="mb-3 flex flex-wrap items-center justify-between gap-3"
-                        >
-                            <p class="text-sm font-semibold text-slate-600">{{ t('Private preview') }}<span v-if="dirty" class="text-amber-700"
-                                    >{{ t('· unsaved snapshot') }}</span
-                                >
-                            </p>
-                            <div class="flex gap-1">
-                                <button
-                                    v-for="size in [
-                                        'mobile',
-                                        'tablet',
-                                        'desktop',
-                                    ]"
-                                    :key="size"
-                                    type="button"
-                                    class="rounded-lg px-3 py-1.5 text-xs capitalize"
-                                    :class="
-                                        width === size
-                                            ? 'bg-white shadow'
-                                            : 'text-slate-600'
-                                    "
-                                    @click="width = size"
-                                >
-                                    {{ size }}
-                                </button>
-                            </div>
-                        </div>
-                        <div
-                            class="mx-auto overflow-hidden rounded-xl bg-white shadow-lg"
-                            :style="{ maxWidth: previewWidth }"
-                        >
-                            <iframe
-                                v-if="previewUrl"
-                                :key="previewUrl"
-                                :src="`${previewUrl}?page=${encodeURIComponent(currentPage?.slug || '__home__')}`"
-                                :title="t(&quot;Private storefront design preview&quot;)"
-                                sandbox="allow-same-origin allow-scripts"
-                                class="h-[730px] w-full border-0"
-                            />
-                            <div
-                                v-else
-                                class="flex h-[600px] flex-col items-center justify-center px-6 text-center"
-                            >
-                                <h2 class="text-xl font-semibold">{{ t('See your changes as customers will') }}</h2>
-                                <p class="mt-3 max-w-sm text-sm text-slate-600">{{ t('Preview creates a private snapshot. Your live site stays unchanged.') }}</p>
-                                <button
-                                    type="button"
-                                    class="btn-primary mt-5"
-                                    @click="preview"
-                                >{{ t('Open preview') }}</button>
-                            </div>
-                        </div>
-                    </section>
                     <aside
                         class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
                         :class="
@@ -601,7 +506,7 @@ function removeAsset() {
                                 type="button"
                                 class="text-sm text-slate-500 underline"
                                 @click="selectedSection = null"
-                            >{{ t('Page settings') }}</button>
+                            >{{ t(menuSection ? 'Page settings' : 'Design') }}</button>
                         </div>
                         <div v-if="currentSection" class="space-y-4">
                             <label class="flex items-center gap-2 text-sm"
@@ -653,24 +558,17 @@ function removeAsset() {
                                         'custom_content',
                                     ].includes(currentSection.key)
                                 "
-                                ><label class="block text-sm font-medium"
-                                    >{{ t('Image') }}<select
-                                        v-model="
-                                            currentSection.settings
-                                                .image_asset_id
-                                        "
-                                        class="mt-1 w-full"
-                                    >
-                                        <option :value="null">{{ t('No image') }}</option>
-                                        <option
-                                            v-for="asset in assets"
-                                            :key="asset.id"
-                                            :value="asset.id"
-                                        >
-                                            {{ asset.original_name }}
-                                        </option>
-                                    </select></label
-                                ><label class="block text-sm font-medium"
+                                >
+                                <ThemeImageField
+                                    :key="currentSection.stable_key"
+                                    :store="store"
+                                    label="Image"
+                                    :asset-id="currentSection.settings.image_asset_id"
+                                    :disabled="busy || uploading"
+                                    @upload="uploadSectionImage"
+                                    @remove="currentSection.settings.image_asset_id = null"
+                                />
+                                <label class="block text-sm font-medium"
                                     >{{ t('Image description') }}<input
                                         v-model="
                                             currentSection.settings.alt_text
@@ -771,9 +669,11 @@ function removeAsset() {
                                 <p class="text-[11px] leading-4 text-slate-500">{{ t('Mobile-specific images and text placement can be set on each slide. Reorder slides in the slide list below.') }}</p>
                             </section>
                             <SectionItemsEditor
+                                :key="currentSection.stable_key"
                                 :section="currentSection"
-                                :assets="assets"
                                 :store="store"
+                                :disabled="busy || uploading"
+                                @upload="uploadImage"
                             /><SectionSourcePicker
                                 :section="currentSection"
                                 :store="store"
@@ -799,7 +699,7 @@ function removeAsset() {
                             >{{ t('Remove section') }}</button>
                         </div>
                         <div v-else class="space-y-6">
-                            <div v-if="!menuSection" class="space-y-3">
+                            <div v-if="!menuSection" class="max-w-2xl space-y-3">
                                 <h3 class="text-sm font-semibold">{{ t('Appearance') }}</h3>
                                 <label
                                     v-for="[key, label] in [
@@ -857,44 +757,19 @@ function removeAsset() {
                                         <option value="comfortable">{{ t('Comfortable') }}</option>
                                         <option value="compact">{{ t('Compact') }}</option>
                                     </select></label
-                                ><label class="block text-sm"
-                                    >{{ t('Logo image') }}<select
-                                        v-model="document.tokens.logo_asset_id"
-                                        class="mt-1 w-full"
-                                    >
-                                        <option :value="null">{{ t('Use store name') }}</option>
-                                        <option
-                                            v-for="asset in assets"
-                                            :key="asset.id"
-                                            :value="asset.id"
-                                        >
-                                            {{ asset.original_name }}
-                                        </option>
-                                    </select></label
-                                ><label class="block text-sm"
-                                    >{{ t('Favicon') }}<select
-                                        v-model="
-                                            document.tokens.favicon_asset_id
-                                        "
-                                        class="mt-1 w-full"
-                                    >
-                                        <option :value="null">{{ t('Default') }}</option>
-                                        <option
-                                            v-for="asset in assets"
-                                            :key="asset.id"
-                                            :value="asset.id"
-                                        >
-                                            {{ asset.original_name }}
-                                        </option>
-                                    </select></label
-                                ><label class="block text-sm"
-                                    >{{ t('Upload image') }}<input
-                                        type="file"
-                                        accept="image/jpeg,image/png,image/webp"
-                                        class="mt-1 block w-full text-xs"
-                                        :disabled="uploading"
-                                        @change="upload"
-                                /></label>
+                                >
+                                <ThemeImageField
+                                    v-for="field in brandingFields"
+                                    :key="field.token"
+                                    :store="store"
+                                    :label="field.label"
+                                    :asset-id="document.tokens[field.token]"
+                                    :variant="field.variant"
+                                    :guidance="field.guidance"
+                                    :removable="false"
+                                    :disabled="busy || uploading"
+                                    @upload="(file, finish) => uploadImage(file, finish, (id) => { document.tokens[field.token] = id; })"
+                                />
                             </div>
                             <div v-if="menuSection && currentPage">
                                 <h3 class="mb-3 text-sm font-semibold">{{ t('Page settings') }}</h3>
@@ -945,75 +820,12 @@ function removeAsset() {
                         </div>
                     </aside>
                 </div>
-                <details
-                    class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-                >
-                    <summary class="cursor-pointer text-base font-semibold">{{ t('Media library') }}<span class="ms-2 text-sm font-normal text-slate-500"
-                            >{{ media.length }}{{ t('images') }}</span
-                        >
-                    </summary>
-                    <p class="mt-2 text-sm text-slate-600">{{ t('Images stay private until used by a published theme. Images in saved drafts or releases cannot be deleted.') }}</p>
-                    <label v-if="menuSection" class="mt-4 block text-sm font-medium">{{ t('Upload image') }}<input type="file" accept="image/jpeg,image/png,image/webp" class="mt-2 block w-full text-sm" :disabled="uploading" @change="upload" />
-                    </label>
-                    <div
-                        v-if="media.length"
-                        class="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-                    >
-                        <div
-                            v-for="asset in media"
-                            :key="asset.id"
-                            class="min-w-0 rounded-xl border border-slate-200 p-3"
-                        >
-                            <img
-                                :src="
-                                    route('vendor.themes.assets.private', [
-                                        store.slug,
-                                        asset.id,
-                                    ]) + '?variant=thumbnail'
-                                "
-                                :alt="asset.alt_text || asset.original_name"
-                                class="aspect-[4/3] w-full rounded-lg bg-slate-100 object-cover"
-                                loading="lazy"
-                            />
-                            <p
-                                class="mt-2 truncate text-xs font-medium"
-                                :title="asset.original_name"
-                            >
-                                {{ asset.original_name }}
-                            </p>
-                            <label
-                                class="mt-2 block text-xs font-medium text-slate-600"
-                                >{{ t('Image description') }}<input
-                                    v-model="asset.alt_text"
-                                    type="text"
-                                    maxlength="250"
-                                    class="mt-1 w-full text-sm"
-                            /></label>
-                            <div class="mt-2 flex items-center justify-between">
-                                <button
-                                    type="button"
-                                    class="text-sm font-semibold text-[var(--brand-text)] hover:underline"
-                                    @click="saveAsset(asset)"
-                                >{{ t('Save description') }}</button
-                                ><button
-                                    type="button"
-                                    class="text-sm text-red-700 hover:underline"
-                                    @click="pendingAsset = asset"
-                                >{{ t('Delete') }}</button>
-                            </div>
-                        </div>
-                    </div>
-                    <p
-                        v-else
-                        class="mt-4 rounded-xl border border-dashed border-slate-200 p-5 text-sm text-slate-500"
-                    >{{ t('Upload an image to use in your pages or theme.') }}</p>
-                </details>
                 <nav
                     class="sticky bottom-0 z-20 flex justify-around rounded-2xl border bg-white p-2 shadow-xl xl:hidden"
                     :aria-label="t(&quot;Editor views&quot;)"
                 >
                     <button
-                        v-for="pane in menuSection ? ['pages', 'preview', 'inspector'] : ['preview', 'inspector']"
+                        v-for="pane in ['pages', 'inspector']"
                         :key="pane"
                         type="button"
                         class="min-h-11 rounded-xl px-4 text-sm font-medium capitalize"
@@ -1022,7 +834,7 @@ function removeAsset() {
                         "
                         @click="activePane = pane"
                     >
-                        {{ pane }}
+                        {{ t(pane === 'pages' ? 'Pages' : 'Settings') }}
                     </button>
                 </nav>
             </div>
@@ -1055,14 +867,6 @@ function removeAsset() {
                           ? reset()
                           : removePage()
                 "
-            />
-            <ConfirmDialog
-                :show="!!pendingAsset"
-                :title="t(&quot;Delete image?&quot;)"
-                message="This removes an unused image from your library. Images referenced by saved designs are protected."
-                confirm-text="Delete image"
-                @close="pendingAsset = null"
-                @confirm="removeAsset"
             />
         </WorkspaceLayout>
     </div>

@@ -16,8 +16,11 @@ it('validates scoped category CRUD and prevents category cycles', function () {
     $f = commerceFixture();
     $this->actingAs($f['user']);
     $url = route('vendor.resources.index', [$f['store'], 'categories']);
-    $this->post($url, ['name' => 'Parent', 'slug' => 'parent', 'active' => true])->assertSessionHasNoErrors();
+    $this->post($url, ['name' => 'Parent', 'slug' => 'parent', 'parent_id' => null, 'active' => true])->assertSessionHasNoErrors();
     $parent = Category::where('slug', 'parent')->firstOrFail();
+    expect($parent->parent_id)->toBeNull();
+    $this->post($url, ['name' => 'Invalid', 'slug' => 'invalid', 'parent_id' => 0, 'active' => true])->assertSessionHasErrors('parent_id');
+    $this->assertDatabaseMissing('categories', ['store_id' => $f['store']->id, 'slug' => 'invalid']);
     $this->post($url, ['name' => 'Child', 'slug' => 'child', 'parent_id' => $parent->id, 'active' => true])->assertSessionHasNoErrors();
     $child = Category::where('slug', 'child')->firstOrFail();
     $this->patch($url.'/'.$parent->id, ['name' => 'Parent', 'slug' => 'parent', 'parent_id' => $child->id, 'active' => true])->assertSessionHasErrors('parent_id');

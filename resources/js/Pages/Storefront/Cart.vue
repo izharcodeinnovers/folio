@@ -8,7 +8,7 @@ import { money } from "@/Composables/useMoney";
 const props = defineProps({ store: Object, cart: Object });
 const subtotal = computed(() =>
     props.cart.lines.reduce(
-        (total, l) => total + l.variant.price_minor * l.quantity,
+        (total, l) => total + (l.variant?.price_minor ?? l.product?.price_minor ?? 0) * l.quantity,
         0,
     ),
 );
@@ -17,6 +17,7 @@ function quantity(line, value) {
         route("shop.cart.update", [props.store.slug, line.id]),
         {
             product_variant_id: line.product_variant_id,
+            product_id: line.product_id,
             quantity: Number(value),
         },
         { preserveScroll: true },
@@ -43,9 +44,9 @@ function quantity(line, value) {
                                 class="h-28 w-24 shrink-0 overflow-hidden rounded-lg bg-[var(--wash)]"
                             >
                                 <img
-                                    v-if="line.variant.product?.image_path"
-                                    :src="`/storage/${line.variant.product.image_path}`"
-                                    :alt="line.variant.product.name"
+                                    v-if="(line.variant?.product ?? line.product)?.image_path"
+                                    :src="`/storage/${(line.variant?.product ?? line.product).image_path}`"
+                                    :alt="(line.variant?.product ?? line.product).name"
                                     class="h-full w-full object-cover"
                                 />
                             </div>
@@ -55,13 +56,13 @@ function quantity(line, value) {
                                 <div>
                                     <h2 class="text-sm font-medium">
                                         {{
-                                            line.variant.product?.name ||
+                                            (line.variant?.product ?? line.product)?.name ||
                                             t('Unavailable product')
                                         }}
                                     </h2>
                                     <p class="mt-2 text-xs text-slate-500">
-                                        {{ line.variant.name }} ·
-                                        {{ line.variant.sku }}
+                                        {{ line.variant?.name || t(line.product?.type === 'downloadable' ? 'Downloadable Product' : line.product?.type === 'virtual' ? 'Virtual Product' : 'Simple Product') }} ·
+                                        {{ line.variant?.sku ?? line.product?.sku }}
                                     </p>
                                     <div class="mt-5 flex items-center gap-5">
                                         <label
@@ -98,7 +99,7 @@ function quantity(line, value) {
                                 <p class="text-sm font-medium">
                                     {{
                                         money(
-                                            line.variant.price_minor *
+                                            (line.variant?.price_minor ?? line.product?.price_minor ?? 0) *
                                                 line.quantity,
                                             store.currency,
                                         )

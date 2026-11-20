@@ -31,6 +31,7 @@ use App\Http\Controllers\ThemeAssetController;
 use App\Http\Controllers\ThemeEditorController;
 use App\Http\Controllers\ThemePreviewController;
 use App\Http\Controllers\ThemePublicationController;
+use App\Http\Controllers\VendorAttributeController;
 use App\Http\Controllers\VendorRegistrationController;
 use App\Http\Controllers\VendorSessionController;
 use App\Http\Controllers\VendorThemeController;
@@ -69,6 +70,7 @@ Route::domain('{store:slug}.'.config('tenancy.central_domain'))->middleware('sto
         Route::delete('/themes/assets/{asset}', [ThemeAssetController::class, 'destroy'])->name('themes.assets.destroy');
         Route::post('/domains', [WorkspaceController::class, 'domain'])->name('domains.store');
         Route::post('/domains/{domain}/verify', [WorkspaceController::class, 'verifyDomain'])->name('domains.verify');
+        Route::resource('attributes', VendorAttributeController::class);
         Route::get('/products', [CatalogController::class, 'index'])->name('products.index');
         Route::get('/products/create', [CatalogController::class, 'edit'])->name('products.create');
         Route::post('/products', [CatalogController::class, 'save'])->name('products.store');
@@ -93,6 +95,7 @@ Route::domain('{store:slug}.'.config('tenancy.central_domain'))->middleware('sto
         Route::post('/catalog/import', [CatalogTransferController::class, 'import'])->name('catalog.import');
         Route::get('/inventory', [WorkspaceController::class, 'inventory'])->name('inventory');
         Route::post('/inventory/{variant}/adjust', [WorkspaceController::class, 'adjust'])->name('inventory.adjust');
+        Route::post('/inventory/products/{product}/adjust', [WorkspaceController::class, 'adjustProduct'])->name('inventory.products.adjust');
         Route::get('/customers', [WorkspaceController::class, 'customers'])->name('customers');
         Route::patch('/customers/{customer}', [WorkspaceController::class, 'customerStatus'])->name('customers.update');
         Route::get('/team', [WorkspaceController::class, 'team'])->name('team');

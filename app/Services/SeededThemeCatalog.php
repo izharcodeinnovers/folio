@@ -54,6 +54,7 @@ class SeededThemeCatalog
                 if ($product->sample_theme_id === null) {
                     $product->update(['sample_theme_id' => $theme->id]);
                 }
+                $product->categories()->syncWithoutDetaching([$category->id]);
                 $products[] = $product;
                 $variant = $product->variants()->firstOrCreate(['sku' => 'DEMO-'.strtoupper(substr(hash('sha256', $productSlug), 0, 12))], [
                     'store_id' => $store->id, 'name' => $restaurant ? 'Regular portion' : 'Standard',

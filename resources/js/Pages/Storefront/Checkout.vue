@@ -200,11 +200,11 @@ const validQuote = computed(
                                 class="flex justify-between gap-4 text-xs leading-5"
                             >
                                 <span
-                                    >{{ line.variant.product?.name }} ×
+                                    >{{ (line.variant?.product ?? line.product)?.name }} ×
                                     {{ line.quantity }}</span
                                 ><span class="shrink-0">{{
                                     money(
-                                        line.variant.price_minor *
+                                        (line.variant?.price_minor ?? line.product?.price_minor ?? 0) *
                                             line.quantity,
                                         store.currency,
                                     )

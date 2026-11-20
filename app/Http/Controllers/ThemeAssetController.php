@@ -16,16 +16,19 @@ class ThemeAssetController extends Controller
 {
     public function upload(Request $request, Store $store): RedirectResponse
     {
-        app(AccessService::class)->store($request->user(), $store, 'content');
+        app(AccessService::class)->store($request->user(), $store, 'theme');
         $data = $request->validate(['image' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:10240'], 'alt_text' => ['nullable', 'string', 'max:250']]);
-        app(ThemeAssetService::class)->upload($store, $data['image'], $request->user()->id, $data['alt_text'] ?? null);
+        $asset = app(ThemeAssetService::class)->upload($store, $data['image'], $request->user()->id, $data['alt_text'] ?? null);
 
-        return back()->with('success', 'Image uploaded to your private theme library.');
+        return back()->with([
+            'success' => 'Image uploaded.',
+            'uploadedThemeAssetId' => $asset->id,
+        ]);
     }
 
     public function privateAsset(Request $request, Store $store, ThemeAsset $asset): StreamedResponse
     {
-        app(AccessService::class)->store($request->user(), $store, 'content', false);
+        app(AccessService::class)->store($request->user(), $store, 'theme', false);
         abort_unless($asset->store_id === $store->id, 404);
 
         return $this->deliver($asset, $request->query('variant', 'medium'), true);
@@ -41,9 +44,16 @@ class ThemeAssetController extends Controller
 
     public function destroy(Request $request, Store $store, ThemeAsset $asset): RedirectResponse
     {
-        app(AccessService::class)->store($request->user(), $store, 'content');
+        app(AccessService::class)->store($request->user(), $store, 'theme');
         abort_unless($asset->store_id === $store->id, 404);
-        abort_if(DB::table('theme_configuration_assets')->where('store_id', $store->id)->where('theme_asset_id', $asset->id)->exists(), 422, 'This image is used by a retained theme revision.');
+        if ($asset->configurations()->exists()) {
+            $message = 'This image is in use and cannot be deleted.';
+            if ($request->header('X-Inertia')) {
+                return back()->withErrors(['asset' => $message]);
+            }
+
+            abort(422, $message);
+        }
         $asset->delete();
 
         return back()->with('success', 'Image removed from the library.');
@@ -51,7 +61,7 @@ class ThemeAssetController extends Controller
 
     public function update(Request $request, Store $store, ThemeAsset $asset): RedirectResponse
     {
-        app(AccessService::class)->store($request->user(), $store, 'content');
+        app(AccessService::class)->store($request->user(), $store, 'theme');
         abort_unless($asset->store_id === $store->id, 404);
         $data = $request->validate(['alt_text' => ['nullable', 'string', 'max:250']]);
         $asset->update(['alt_text' => $data['alt_text'] ?? null]);

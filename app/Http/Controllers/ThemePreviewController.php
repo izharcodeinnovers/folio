@@ -22,7 +22,7 @@ class ThemePreviewController extends Controller
 {
     public function create(SaveThemeDraftRequest $request, Store $store, StoreTheme $installation): RedirectResponse
     {
-        app(AccessService::class)->store($request->user(), $store, 'content', false);
+        app(AccessService::class)->store($request->user(), $store, 'theme', false);
         abort_unless($installation->store_id === $store->id && ! $installation->archived_at, 404);
         abort_unless($installation->draftConfiguration?->lock_version === (int) $request->validated('lock_version'), 409);
         $token = Str::random(64);
@@ -37,7 +37,7 @@ class ThemePreviewController extends Controller
 
     public function show(Request $request, Store $store, string $token): Response
     {
-        app(AccessService::class)->store($request->user(), $store, 'content', false);
+        app(AccessService::class)->store($request->user(), $store, 'theme', false);
         $session = Cache::get('theme-preview:'.hash('sha256', $token));
         abort_unless($session && $session['store_id'] === $store->id && $session['user_id'] === $request->user()->id, 404);
         $installation = StoreTheme::where('store_id', $store->id)->findOrFail($session['installation_id']);

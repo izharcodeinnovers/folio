@@ -135,6 +135,7 @@ const groups = computed(() =>
                       ["Orders", "bag", "orders", "orders"],
                       ["Products", "box", "products", "catalog"],
                       ["Categories", "tag", "manage/categories", "catalog"],
+                      ["Attributes", "tag", "attributes", "catalog"],
                       ["Inventory", "box", "inventory", "inventory"],
                       ["Purchase orders", "box", "procurement", "inventory"],
                       ["Customers", "people", "customers", "customers"],
@@ -199,6 +200,12 @@ const can = (permission, path) =>
         ? false
         : permission === "owner"
           ? page.props.storeAccess?.role === "owner"
+          : !props.platform &&
+              permission === "content" &&
+              ["themes", "menus/header", "menus/footer"].includes(path)
+            ? page.props.storeAccess?.themeCustomization === true &&
+              (page.props.storeAccess?.role === "owner" ||
+                  page.props.storeAccess?.permissions?.includes("content"))
           : allowed(permission);
 
 const visibleGroups = computed(() =>

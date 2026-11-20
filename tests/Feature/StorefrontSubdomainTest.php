@@ -47,6 +47,7 @@ it('serves published restaurant menus categories products and branding from the 
     $a['store']->update(['store_type_id' => StoreType::where('slug', 'restaurant')->value('id'), 'name' => 'Market Kitchen', 'settings' => array_merge($a['store']->settings, ['tagline' => 'Lunch made fresh', 'accent' => '#77332c'])]);
     $category = Category::create(['store_id' => $a['store']->id, 'name' => 'Lunch menu', 'slug' => 'lunch', 'active' => true]);
     $a['product']->update(['name' => 'Kitchen Special', 'category_id' => $category->id]);
+    $a['product']->categories()->sync([$category->id]);
     Product::factory()->create(['store_id' => $a['store']->id, 'name' => 'Unreleased dish', 'status' => 'draft']);
 
     $this->get($a['store']->storefront_url)->assertInertia(fn (Assert $page) => $page->component('Storefront/ThemePage')->where('store.name', 'Market Kitchen')->where('store.store_type.slug', 'restaurant')->where('store.settings.accent', '#77332c'));

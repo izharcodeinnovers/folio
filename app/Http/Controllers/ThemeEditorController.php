@@ -18,7 +18,7 @@ class ThemeEditorController extends Controller
 {
     public function menu(Request $request, Store $store, string $section): Response
     {
-        app(AccessService::class)->store($request->user(), $store, 'content', false);
+        app(AccessService::class)->store($request->user(), $store, 'theme', false);
         $installation = $store->storefrontState?->publishedConfiguration?->installation;
         abort_unless($installation, 404, 'Install and publish a theme before managing menus.');
 
@@ -27,7 +27,7 @@ class ThemeEditorController extends Controller
 
     public function lookup(Request $request, Store $store): JsonResponse
     {
-        app(AccessService::class)->store($request->user(), $store, 'content', false);
+        app(AccessService::class)->store($request->user(), $store, 'theme', false);
         $data = $request->validate(['type' => ['required', 'in:product,category'], 'search' => ['nullable', 'string', 'max:100']]);
         $query = $data['type'] === 'product' ? $store->products()->where('status', 'published') : $store->categories()->where('active', true);
         $items = $query->when($data['search'] ?? null, fn ($query) => $query->where('name', 'like', '%'.$data['search'].'%'))->orderBy('name')->limit(25)->get(['id', 'name']);
@@ -37,7 +37,7 @@ class ThemeEditorController extends Controller
 
     public function edit(Request $request, Store $store, StoreTheme $installation): Response
     {
-        app(AccessService::class)->store($request->user(), $store, 'content', false);
+        app(AccessService::class)->store($request->user(), $store, 'theme', false);
         abort_unless($installation->store_id === $store->id && ! $installation->archived_at, 404);
         $draft = $installation->draftConfiguration()->with(['pages.page', 'pages.sections.template', 'menus.items'])->firstOrFail();
         $templates = $installation->theme->sectionTemplates()->where('status', 'available')->whereHas('storeTypes', fn ($query) => $query->whereKey($store->store_type_id))->get(['section_templates.id', 'key', 'name', 'description', 'default_settings', 'field_schema']);
@@ -53,14 +53,13 @@ class ThemeEditorController extends Controller
                 'default_settings' => $installation->theme->sectionDefaults($template),
                 'allowed_layouts' => json_decode($template->pivot->allowed_layouts ?? '["standard"]', true),
             ]),
-            'assets' => $store->themeAssets()->where('processing_status', 'ready')->latest()->limit(100)->get(['id', 'uuid', 'original_name', 'alt_text', 'width', 'height']),
             'canPublish' => $this->canPublish($request, $store),
         ]);
     }
 
     public function save(SaveThemeDraftRequest $request, Store $store, StoreTheme $installation): RedirectResponse
     {
-        app(AccessService::class)->store($request->user(), $store, 'content');
+        app(AccessService::class)->store($request->user(), $store, 'theme');
         abort_unless($installation->store_id === $store->id && ! $installation->archived_at, 404);
         app(ThemeDraftService::class)->save($store, $installation, $request->validated(), $request->user()->id);
         app(AccessService::class)->audit($store, 'theme.draft.saved', (string) $installation->id);

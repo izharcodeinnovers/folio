@@ -10,6 +10,7 @@ import Modal from "@/Components/Modal.vue";
 const props = defineProps({
     store: Object,
     variants: Object,
+    simpleProducts: Object,
     movements: Array,
     filters: Object,
 });
@@ -84,7 +85,7 @@ function filter() {
                                     <button
                                         class="font-medium text-emerald-700"
                                         @click="
-                                            selected = v;
+                                            selected = { ...v, kind: 'variant' };
                                             form.reset();
                                             form.clearErrors();
                                         "
@@ -97,6 +98,25 @@ function filter() {
                 <EmptyState v-else :title="t(&quot;No inventory to show&quot;)" /><Pagination
                     :data="variants"
                 />
+            </section>
+            <section class="panel mt-6">
+                <div class="panel-heading"><h2 class="text-sm font-semibold">{{ t('Simple products') }}</h2></div>
+                <div v-if="simpleProducts.data.length" class="overflow-x-auto">
+                    <DataTable>
+                        <thead><tr><th>{{ t('Product / SKU') }}</th><th>{{ t('On hand') }}</th><th>{{ t('Reserved') }}</th><th>{{ t('Available') }}</th><th></th></tr></thead>
+                        <tbody>
+                            <tr v-for="product in simpleProducts.data" :key="product.id">
+                                <td class="font-medium">{{ product.name }}<p class="mt-1 text-xs text-slate-500">{{ product.sku }}</p></td>
+                                <td>{{ product.on_hand }}</td>
+                                <td>{{ product.reserved }}</td>
+                                <td :class="product.on_hand - product.reserved <= product.reorder_point ? 'font-semibold text-amber-600' : ''">{{ product.on_hand - product.reserved }}</td>
+                                <td><button class="font-medium text-emerald-700" @click="selected = { ...product, kind: 'product' }; form.reset(); form.clearErrors()">{{ t('Adjust stock') }}</button></td>
+                            </tr>
+                        </tbody>
+                    </DataTable>
+                </div>
+                <EmptyState v-else :title="t('No simple products to show')" />
+                <Pagination :data="simpleProducts" />
             </section>
             <section class="panel mt-6">
                 <div class="panel-heading">
@@ -114,7 +134,7 @@ function filter() {
                         </thead>
                         <tbody>
                             <tr v-for="m in movements" :key="m.id">
-                                <td>{{ m.variant?.sku }}</td>
+                                <td>{{ m.variant?.sku ?? m.product?.sku }}</td>
                                 <td
                                     :class="
                                         m.quantity > 0
@@ -146,7 +166,7 @@ function filter() {
                     class="p-7"
                     @submit.prevent="
                         form.post(
-                            route('vendor.inventory.adjust', [
+                            route(selected.kind === 'product' ? 'vendor.inventory.products.adjust' : 'vendor.inventory.adjust', [
                                 store.slug,
                                 selected.id,
                             ]),

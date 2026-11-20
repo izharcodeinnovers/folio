@@ -11,7 +11,7 @@ class ResourceRegistry
     {
         return [
             'categories' => ['model' => Models\Category::class, 'title' => 'Categories', 'permission' => 'catalog', 'search' => 'name', 'fields' => [
-                'name' => 'required|string|max:120', 'slug' => 'required|alpha_dash|max:120', 'description' => 'nullable|string|max:5000', 'parent_id' => 'nullable|integer', 'active' => 'required|boolean',
+                'name' => 'required|string|max:120', 'slug' => 'required|alpha_dash|max:120', 'description' => 'nullable|string|max:5000', 'parent_id' => 'nullable|integer|min:1', 'active' => 'required|boolean',
             ]],
             'shipping' => ['model' => Models\ShippingMethod::class, 'title' => 'Shipping methods', 'permission' => 'settings', 'search' => 'name', 'fields' => [
                 'name' => 'required|string|max:120', 'charge_type' => 'required|in:flat,per_unit,per_kg', 'rate_minor' => 'required|integer|min:0|max:100000000', 'free_above_minor' => 'nullable|integer|min:0|max:100000000', 'countries' => 'nullable|regex:/^[A-Z, ]+$/|max:250', 'delivery_estimate' => 'nullable|string|max:120', 'active' => 'required|boolean',

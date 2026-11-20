@@ -1,4 +1,5 @@
 <script setup>
+import { requiresVariant, isAvailable, priceFor } from "@/Composables/useProductPurchase";
 import { t } from "@/Composables/useDisplayPreferences";
 import EmptyState from "@/Components/EmptyState.vue";
 import Icon from "@/Components/Icon.vue";
@@ -9,7 +10,7 @@ import { computed, ref } from "vue";
 
 const props = defineProps({ store: Object, items: Array });
 const page = usePage();
-const cartForm = useForm({ product_variant_id: null, quantity: 1 });
+const cartForm = useForm({ product_id: null, quantity: 1 });
 const addingProductId = ref(null);
 const cartErrorProductId = ref(null);
 const removingProductIds = ref([]);
@@ -25,33 +26,16 @@ const visibleItems = computed(() =>
     ),
 );
 
-function availableVariant(product) {
-    return product.variants?.find(
-        (variant) =>
-            product.status === "published" &&
-            Number(variant.on_hand) - Number(variant.reserved) > 0,
-    );
-}
-
-function priceFor(product) {
-    const variants = product.variants || [];
-    const available = variants.filter(
-        (variant) => Number(variant.on_hand) - Number(variant.reserved) > 0,
-    );
-    const prices = (available.length ? available : variants).map((variant) =>
-        Number(variant.price_minor),
-    );
-
-    return prices.length ? Math.min(...prices) : null;
-}
-
 function addToCart(product) {
-    const variant = availableVariant(product);
-    if (!variant || cartForm.processing) {
+    if (!isAvailable(product) || cartForm.processing) {
         return;
     }
 
-    cartForm.product_variant_id = variant.id;
+    if (requiresVariant(product)) {
+        router.visit(route("shop.product", [props.store.slug, product.slug]));
+        return;
+    }
+    cartForm.product_id = product.id;
     cartForm.quantity = 1;
     cartForm.clearErrors();
     addingProductId.value = product.id;
@@ -169,10 +153,10 @@ function removeFromWishlist(item) {
                                 <div class="mt-3 flex min-h-7 flex-wrap items-center gap-1.5 text-[10px] sm:gap-2 sm:text-xs">
                                     <span
                                         class="inline-flex items-center gap-1 rounded-full border px-2 py-1 font-medium sm:gap-1.5 sm:px-2.5"
-                                        :class="availableVariant(item.product) ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600'"
+                                        :class="isAvailable(item.product) ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-slate-200 bg-slate-50 text-slate-600'"
                                     >
-                                        <span class="size-1.5 shrink-0 rounded-full" :class="availableVariant(item.product) ? 'bg-emerald-600' : 'bg-slate-400'"></span>
-                                        {{ availableVariant(item.product) ? t('In stock') : item.product.status === 'published' ? t('Out of stock') : t('No longer available') }}
+                                        <span class="size-1.5 shrink-0 rounded-full" :class="isAvailable(item.product) ? 'bg-emerald-600' : 'bg-slate-400'"></span>
+                                        {{ isAvailable(item.product) ? t('In stock') : item.product.status === 'published' ? t('Out of stock') : t('No longer available') }}
                                     </span>
                                     <span v-if="item.product.variants?.length > 1" class="text-slate-500">
                                         {{ item.product.variants.length }}{{ t('options') }}</span>
@@ -184,11 +168,11 @@ function removeFromWishlist(item) {
                                     v-if="page.props.storeFeatures?.orders !== false"
                                     type="button"
                                     class="btn-primary w-full !min-h-10 !rounded-lg !px-2 !py-2 !text-[11px] !border-[var(--brand)] !bg-[var(--brand)] !text-[var(--brand-ink)] hover:!opacity-90 disabled:cursor-not-allowed disabled:!opacity-50 sm:!px-3 sm:!text-xs"
-                                    :disabled="!availableVariant(item.product) || cartForm.processing"
+                                    :disabled="!isAvailable(item.product) || cartForm.processing"
                                     @click="addToCart(item.product)"
                                 >
                                     <Icon name="bag" :size="15" />
-                                    <span class="truncate">{{ addingProductId === item.product.id ? t('Adding…') : t('Add to cart') }}</span>
+                                    <span class="truncate">{{ addingProductId === item.product.id ? t('Adding…') : requiresVariant(item.product) ? t('Choose options') : t('Add to cart') }}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -200,8 +184,8 @@ function removeFromWishlist(item) {
                                     <Icon name="close" :size="14" />
                                     <span class="truncate">{{ removingProductIds.includes(item.product_id) ? t('Removing…') : t('Remove from wishlist') }}</span>
                                 </button>
-                                <p v-if="cartForm.errors.quantity && cartErrorProductId === item.product.id" class="text-[11px] leading-4 text-rose-700 lg:col-span-2" role="alert">
-                                    {{ t(cartForm.errors.quantity) }}
+                                <p v-if="(cartForm.errors.quantity || cartForm.errors.product_id) && cartErrorProductId === item.product.id" class="text-[11px] leading-4 text-rose-700 lg:col-span-2" role="alert">
+                                    {{ t((cartForm.errors.quantity || cartForm.errors.product_id)) }}
                                 </p>
                             </div>
                         </div>

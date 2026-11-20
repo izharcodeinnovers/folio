@@ -12,10 +12,15 @@ class CartLine extends Model
 
     protected $table = 'cart_lines';
 
-    protected $fillable = ['cart_id', 'product_variant_id', 'quantity'];
+    protected $fillable = ['cart_id', 'product_variant_id', 'product_id', 'quantity'];
 
     public function variant(): BelongsTo
     {
         return $this->belongsTo(ProductVariant::class, 'product_variant_id');
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
     }
 }

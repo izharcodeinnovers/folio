@@ -32,6 +32,8 @@ const initial = () =>
             f.key,
             f.type === "checkbox"
                 ? true
+                : f.key === "parent_id"
+                  ? null
                 : f.type === "number"
                   ? 0
                   : f.options?.[0] || (f.key === "locale" ? "en" : ""),
